@@ -775,7 +775,6 @@ run_source_preparation_process <- function(
         wd = working_directory,
         stdout = stdout_path,
         stderr = stderr_path,
-        cleanup_tree = TRUE,
         supervise = TRUE
       ),
       warning = function(warning) {
@@ -793,13 +792,24 @@ run_source_preparation_process <- function(
       )
     }
   )
-  on.exit(if (process$is_alive()) process$kill_tree(), add = TRUE)
+  on.exit(
+    {
+      if (process$is_alive()) {
+        process$kill()
+      }
+      # Also clean up descendants that changed process groups when the OS
+      # permits process enumeration.
+      tryCatch(process$kill_tree(), ps_error = function(error) NULL)
+    },
+    add = TRUE
+  )
   timed_out <- FALSE
   while (process$is_alive()) {
     remaining <- timeout_seconds - (proc.time()[["elapsed"]] - started)
     if (remaining <= 0) {
       timed_out <- TRUE
-      process$kill_tree()
+      # On Linux and macOS kill() signals the worker's whole process group.
+      process$kill()
       process$wait(timeout = 5000)
       break
     }
