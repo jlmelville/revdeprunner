@@ -45,11 +45,7 @@ jobs:
         shell: Rscript {0}
 
       - name: Upload coverage to Codecov
-        # Fork and Dependabot PRs calculate coverage without repository secrets.
-        if: >-
-          github.actor != 'dependabot[bot]' &&
-          (github.event_name != 'pull_request' ||
-          github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event_name == 'push' && github.actor != 'dependabot[bot]'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           disable_search: true
