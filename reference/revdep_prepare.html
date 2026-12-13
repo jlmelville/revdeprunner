@@ -93,8 +93,12 @@ sample for the same package and repository snapshot.</p></dd>
 <dd><p>Cache directories to inspect for compatible binaries and source
 archives matching the frozen repository checksum. <code>NULL</code>
 uses the ordinary <code>crancache</code> directory and the current runner-managed
-binary and source caches when they exist. An explicit value replaces
-default discovery. Use <code><a href="https://rdrr.io/r/base/character.html" class="external-link">character()</a></code> to skip provider directories.</p></dd>
+binary and source caches when they exist. Automatic binary reuse needs
+a local build record matching the frozen source checksum, the build
+environment and the hard dependencies used for installation. Explicit
+paths replace default discovery and trust compatible external binaries
+even without such records. Binaries in the runner's data directory
+always need a matching record. Use <code><a href="https://rdrr.io/r/base/character.html" class="external-link">character()</a></code> to skip provider directories.</p></dd>
 
 
 <dt id="arg-repos">repos<a class="anchor" aria-label="anchor" href="#arg-repos"></a></dt>
@@ -163,6 +167,10 @@ block preparation, matching stock checks with forced Suggests disabled.
 Available suggestions are prepared; failures remain checking prerequisites
 without blocking installation of their suggestors. Candidate hard dependency
 declarations and constraints must still match the plan.</p>
+<p>Preparation needs at least one selected target. Only one preparation
+or comparison may write to a given workspace at a time. Keep both
+storage settings stable when resuming. Set a new data root to start a
+separate preparation. Recreate older plans with <code><a href="revdep_plan.html">revdep_plan()</a></code>.</p>
 <p>Successful binaries and package checkpoints survive removal of working
 libraries and historical logs. Readiness includes a fresh-process namespace
 load check in the current environment; this does not exercise every compiled

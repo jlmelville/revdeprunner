@@ -1,8 +1,8 @@
 # Run reverse-dependency comparisons
 
-Verify a completed preparation and compare the frozen CRAN baseline with
-the current development checkout using the package's guarded stock
-`revdepcheck` adapter.
+Verify a completed preparation and compare the frozen repository
+baseline with the current development checkout using the package's
+guarded stock `revdepcheck` adapter.
 
 ## Usage
 
@@ -76,7 +76,11 @@ advanced `evidence`. When both sides have an ERROR and recognizable
 testthat failures, `test_failures` lists added or removed locations and
 both failure logs. Stock determines the comparison outcome. `timings`
 records observed seconds and available stock library inventory paths per
-target and side. Older checkpoints may lack this evidence.
+target and side. `summary$shared_errors` counts pairs with ERROR on both
+sides and `summary$added_test_failures` counts added test failure
+locations. Review these even on success. A location can change when a
+test moves. `evidence$candidate_id` identifies the compared checkout.
+Resolve relative paths in `evidence$logs` against `evidence$run_root`.
 `summary$elapsed_seconds` measures the stock comparison adapter,
 excluding stock initialization. `changes` is a data frame with
 `package`, `severity` (`error`, `warning`, `note`), `change` (`added`,
@@ -85,6 +89,14 @@ details persist in the saved result. Stock calls a pair `unchanged` when
 it has no new problems, so it may still have removed problems.
 
 ## Details
+
+A successful comparison means stock found no new problems in the
+requested pairs. Existing errors may remain. A named retry requires a
+complete preparation. It restores missing packages, checks namespace
+loading and stages archives only for the requested targets, their
+dependencies and the requirements of both versions of the subject.
+Comparison can still fetch sources for cached binaries. Use
+`verbose = TRUE` to see these downloads.
 
 Ordinary retries retain complete pairs and retry unfinished pairs. Keep
 the run directory to resume an unfinished comparison. Completed results

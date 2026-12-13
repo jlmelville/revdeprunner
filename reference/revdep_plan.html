@@ -87,8 +87,12 @@ sample for the same package and repository snapshot.</p></dd>
 <dd><p>Cache directories to inspect for compatible binaries and source
 archives matching the frozen repository checksum. <code>NULL</code>
 uses the ordinary <code>crancache</code> directory and the current runner-managed
-binary and source caches when they exist. An explicit value replaces
-default discovery. Use <code><a href="https://rdrr.io/r/base/character.html" class="external-link">character()</a></code> to skip provider directories.</p></dd>
+binary and source caches when they exist. Automatic binary reuse needs
+a local build record matching the frozen source checksum, the build
+environment and the hard dependencies used for installation. Explicit
+paths replace default discovery and trust compatible external binaries
+even without such records. Binaries in the runner's data directory
+always need a matching record. Use <code><a href="https://rdrr.io/r/base/character.html" class="external-link">character()</a></code> to skip provider directories.</p></dd>
 
 
 <dt id="arg-repos">repos<a class="anchor" aria-label="anchor" href="#arg-repos"></a></dt>
@@ -123,7 +127,11 @@ counts overlap; use <code>summary</code> for totals over unique selected targets
 their installation dependencies in <code>requirements</code>. Declared system
 requirements are metadata clues, not a
 platform-readiness check. Repository-unavailable <code>Suggests</code> remain in
-<code>unavailable</code>, but do not enter preparation requirements.</p>
+<code>unavailable</code>, but do not enter preparation requirements.
+<code>summary$baseline_repository</code> identifies the released subject's origin.
+<code>summary$failed_indexes</code> lists inaccessible dependency-only indexes.
+An inaccessible target index stops planning. A complete search with no
+targets returns an empty plan that you can inspect.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
@@ -136,7 +144,9 @@ the same frozen dependency policy. Base packages, the supplied subject, and
 unavailable packages do not count as preparation requirements. Counts overlap
 across roots and targets; they are not estimates of packages saved by dropping
 a dependency. Native counts mean packages declaring <code>NeedsCompilation: yes</code>;
-source-build counts reflect cache availability at planning time.</p>
+source-build counts reflect cache availability at planning time.
+<code>targets$preparation_requirements</code> counts the target's dependencies.
+The corresponding target row of <code>workload</code> also counts the target itself.</p>
 <p>Preparation creates reusable dependency binaries. Comparison still runs source
 checks of each selected target against both released and development versions
 of the subject, including target compilation when needed.</p>

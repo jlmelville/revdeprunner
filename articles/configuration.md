@@ -40,12 +40,16 @@ are outside that validation evidence.
 
 When `stringi` builds from source,
 `revdep_prepare(plan, verbose = TRUE)` prints the path to
-`build.stdout.log`. Look for a line such as
-`Using the ICU 74 bundle that comes with 'stringi'`. The bundle version
-depends on the `stringi` release. A preceding `pkg-config` check for
-`icu-i18n` and `icu-uc` that ends in `no` means `pkg-config` did not
-find ICU. Homebrew’s ICU is keg-only, so its metadata can be outside the
-default search path. See the [Homebrew ICU
+`build.stdout.log`. A bundled build prints a line like this one.
+
+``` text
+Using the ICU 74 bundle that comes with 'stringi'
+```
+
+The bundle version depends on the `stringi` release. A preceding
+`pkg-config` check for `icu-i18n` and `icu-uc` that ends in `no` means
+`pkg-config` did not find ICU. Homebrew’s ICU is keg-only, so its
+metadata can be outside the default search path. See the [Homebrew ICU
 formula](https://formulae.brew.sh/formula/icu4c%4079).
 
 To use an installed Homebrew ICU, prepend its `lib/pkgconfig` directory
@@ -260,22 +264,35 @@ additional time, and timings collected with concurrent workers measure
 cumulative work. Elapsed time can vary with machine load, the tools, and
 the environment.
 
-Preparation and check admission test each prepared package’s namespace
-in a fresh R process. This catches load failures even when a namespace
-is already loaded in your interactive session. It does not exercise
-every compiled function or detect every system change. Binary reuse
-requires the same R major/minor version, platform, architecture, and OS
-tag; completed comparison reuse also requires the same full R version. A
-patch upgrade can therefore reuse binaries while starting new checks.
+Preparation tests each package’s namespace in a fresh R process. Before
+comparison the runner restores missing packages and repeats the load
+checks. For a named retry this work covers the requested targets, their
+dependencies and the packages needed by both versions of the subject. A
+fresh process catches load failures even if the namespace is already
+loaded in your session. It cannot test every compiled function or detect
+every system change.
+
+Binary reuse requires the same R major/minor version, platform,
+architecture and OS tag. Completed comparison reuse also requires the
+same full R version. A patch upgrade can therefore reuse binaries while
+starting new checks.
 
 ## Storage and caches
 
-Data is stored outside your package checkout:
+The runner stores data in two directories outside your package checkout.
 
-| Purpose | Default | Override |
-|----|----|----|
-| Package caches and saved preparation/comparison checkpoints | `tools::R_user_dir("revdeprunner", "data")` | `REVDEP_RUNNER_DATA` |
-| Working libraries, comparison databases, checkouts, and logs | `tools::R_user_dir("revdeprunner", "cache")` | `REVDEP_RUNNER_RUNS` |
+- Set `REVDEP_RUNNER_DATA` to choose where to store package caches and
+  saved preparation and comparison checkpoints.
+- Set `REVDEP_RUNNER_RUNS` to choose where to store working libraries,
+  comparison databases, checkouts, and logs.
+
+To see the default paths on your machine, run these commands.
+
+``` r
+
+tools::R_user_dir("revdeprunner", "data")
+tools::R_user_dir("revdeprunner", "cache")
+```
 
 On macOS these defaults are beneath `~/Library/Application Support` and
 `~/Library/Caches`. The durable data path can contain spaces. Use a run
@@ -298,8 +315,16 @@ Sys.setenv(
 By default, planning and preparation inspect the ordinary `crancache`
 directory and the runner’s binary and source caches. When a package
 needs building, preparation can copy a source archive from a configured
-cache if it matches the frozen repository checksum. An explicit `cache`
-replaces default discovery, so include every cache you want inspected:
+cache if it matches the frozen repository checksum. Automatic binary
+reuse requires the runner’s build record to match the binary, repository
+source checksum, R environment and hard dependencies used for
+installation. A missing checksum or changed dependency can cause a
+rebuild even when the package version is unchanged.
+
+Explicit `cache` paths replace default discovery. Only specify external
+directories whose compatible binaries you trust without a local build
+record. Binaries in the runner’s data directory still require a matching
+record, even if you supply a parent directory.
 
 ``` r
 
@@ -310,7 +335,14 @@ External cache directories must be separate from the runner’s data and
 run directories and your package checkout. The runner’s own current
 source and binary caches are exceptions. Use `cache = character()` to
 skip provider directories. Preparation retries can still reuse verified
-downloads in the runner’s data directory.
+downloads in the runner’s data directory. Comparison may download
+missing sources for binary hits. Use `verbose = TRUE` to see which ones.
+
+Keep both root settings stable while resuming. A second writer to the
+same workspace stops with the busy checkpoint path. Wait for the active
+invocation to finish and retry. After an interrupted forced repeat, the
+message gives the previous checkpoint path. An ordinary call resumes the
+unfinished attempt.
 
 Successful preparation is checkpointed package by package, with binaries
 retained under immutable content-addressed paths in the data directory.
@@ -323,3 +355,83 @@ comparison and its evidence. Completed comparison results can be reused
 from their checkpoint without the old comparison workspace. Binaries and
 checkpoints are not guaranteed to work on a different machine or R
 installation.
+
+## Try a comparison with two local packages
+
+Run this example in a fresh R session with `revdeprunner`, its
+comparison tools and `withr` installed. It uses a temporary file
+repository. The only reverse dependency, `ConsumerPkg`, expects
+`ValuePkg::value()` to return 42. The development checkout returns 43.
+
+``` r
+
+library(revdeprunner)
+
+root <- tempfile("local-comparison-")
+contrib <- file.path(root, "repo", "src", "contrib")
+dir.create(contrib, recursive = TRUE)
+make_package <- function(name, extra = character()) {
+  path <- file.path(root, name)
+  dir.create(file.path(path, "R"), recursive = TRUE)
+  writeLines(
+    c(
+      paste("Package:", name),
+      "Version: 1.0",
+      "Title: Local Comparison Example",
+      "Description: A small example for a local reverse dependency check.",
+      "Author: Example Author",
+      "Maintainer: Example Author <author@example.org>",
+      "License: GPL-3",
+      extra
+    ),
+    file.path(path, "DESCRIPTION")
+  )
+  writeLines("export(value)", file.path(path, "NAMESPACE"))
+  path
+}
+
+subject <- make_package("ValuePkg")
+code <- file.path(subject, "R", "value.R")
+writeLines("value <- function() 42", code)
+consumer <- make_package("ConsumerPkg", "Imports: ValuePkg")
+writeLines(
+  "value <- function() ValuePkg::value()",
+  file.path(consumer, "R", "value.R")
+)
+dir.create(file.path(consumer, "tests"))
+writeLines(
+  "stopifnot(ConsumerPkg::value() == 42)",
+  file.path(consumer, "tests", "value.R")
+)
+
+withr::with_dir(root, {
+  for (name in c("ValuePkg", "ConsumerPkg")) {
+    archive <- file.path(contrib, paste0(name, "_1.0.tar.gz"))
+    utils::tar(archive, name, compression = "gzip", tar = "internal")
+  }
+})
+tools::write_PACKAGES(contrib, type = "source")
+writeLines("value <- function() 43", code)
+repos <- c(CRAN = paste0("file://", file.path(root, "repo")))
+result <- withr::with_envvar(
+  c(
+    REVDEP_RUNNER_DATA = file.path(root, "data"),
+    REVDEP_RUNNER_RUNS = file.path(root, "runs")
+  ),
+  {
+    plan <- revdep_plan(subject, repos = repos, cache = character())
+    prepared <- revdep_prepare(plan)
+    if (nrow(prepared$problems)) {
+      stop(prepared$problems$diagnostic_excerpt[1])
+    }
+    revdep_check(prepared)
+  }
+)
+result$results[, c("package", "old_status", "new_status", "outcome")]
+result$changes
+```
+
+Look for a new ERROR and a `changed` outcome for `ConsumerPkg`. Both
+versions of `ValuePkg` are labelled 1.0. The repository archive provides
+the release and the checkout provides the candidate. The temporary files
+and logs last for this R session.

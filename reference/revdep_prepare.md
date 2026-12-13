@@ -51,9 +51,14 @@ revdep_prepare(
   Cache directories to inspect for compatible binaries and source
   archives matching the frozen repository checksum. `NULL` uses the
   ordinary `crancache` directory and the current runner-managed binary
-  and source caches when they exist. An explicit value replaces default
-  discovery. Use [`character()`](https://rdrr.io/r/base/character.html)
-  to skip provider directories.
+  and source caches when they exist. Automatic binary reuse needs a
+  local build record matching the frozen source checksum, the build
+  environment and the hard dependencies used for installation. Explicit
+  paths replace default discovery and trust compatible external binaries
+  even without such records. Binaries in the runner's data directory
+  always need a matching record. Use
+  [`character()`](https://rdrr.io/r/base/character.html) to skip
+  provider directories.
 
 - repos:
 
@@ -124,6 +129,12 @@ matching stock checks with forced Suggests disabled. Available
 suggestions are prepared; failures remain checking prerequisites without
 blocking installation of their suggestors. Candidate hard dependency
 declarations and constraints must still match the plan.
+
+Preparation needs at least one selected target. Only one preparation or
+comparison may write to a given workspace at a time. Keep both storage
+settings stable when resuming. Set a new data root to start a separate
+preparation. Recreate older plans with
+[`revdep_plan()`](https://jlmelville.github.io/revdeprunner/reference/revdep_plan.md).
 
 Successful binaries and package checkpoints survive removal of working
 libraries and historical logs. Readiness includes a fresh-process

@@ -2,6 +2,26 @@
 
 ## revdeprunner 0.0.0.9000
 
+- **Recreate saved plans and preparations after upgrading.** Earlier
+  checkpoints remain on disk. Automatic binary reuse now requires
+  matching build inputs, including hard dependencies. Explicitly
+  supplied external cache directories are trusted. Different source
+  archives for the same version can coexist.
+
+- Planning stops if a target repository index is unavailable, reports
+  dependency-only outages and follows the selected release when
+  repositories disagree. Preparation explains an empty cohort and
+  rejects inconsistent plan details.
+
+- Comparisons detect changes to which files you can execute and verify
+  copied checkouts and staged archives. A second writer to the same
+  workspace stops before recovery. Named retries limit library
+  restoration, namespace checks and archive staging to the packages
+  needed for the requested pairs.
+
+- Results identify the candidate and log root, and count shared errors
+  and added test failure locations.
+
 - Use `target_repos` in planning or preparation to include named
   Bioconductor target repositories. Plans report the repository
   supplying each target.
@@ -43,7 +63,6 @@
   `timings` and shows slow builds and selected-target build references
   when printed or run verbosely. Both summaries explain why comparison
   still builds selected targets from source on each old/new side.
-  Existing saved plans and preparations remain usable.
 
 - Cached preparation skips unchanged intermediate checkpoint writes.
   Record identities encode repeated metadata more efficiently while

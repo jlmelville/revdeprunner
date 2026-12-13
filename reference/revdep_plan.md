@@ -46,9 +46,14 @@ revdep_plan(
   Cache directories to inspect for compatible binaries and source
   archives matching the frozen repository checksum. `NULL` uses the
   ordinary `crancache` directory and the current runner-managed binary
-  and source caches when they exist. An explicit value replaces default
-  discovery. Use [`character()`](https://rdrr.io/r/base/character.html)
-  to skip provider directories.
+  and source caches when they exist. Automatic binary reuse needs a
+  local build record matching the frozen source checksum, the build
+  environment and the hard dependencies used for installation. Explicit
+  paths replace default discovery and trust compatible external binaries
+  even without such records. Binaries in the runner's data directory
+  always need a matching record. Use
+  [`character()`](https://rdrr.io/r/base/character.html) to skip
+  provider directories.
 
 - repos:
 
@@ -84,6 +89,10 @@ unique selected targets and their installation dependencies in
 `requirements`. Declared system requirements are metadata clues, not a
 platform-readiness check. Repository-unavailable `Suggests` remain in
 `unavailable`, but do not enter preparation requirements.
+`summary$baseline_repository` identifies the released subject's origin.
+`summary$failed_indexes` lists inaccessible dependency-only indexes. An
+inaccessible target index stops planning. A complete search with no
+targets returns an empty plan that you can inspect.
 
 ## Details
 
@@ -98,7 +107,9 @@ not count as preparation requirements. Counts overlap across roots and
 targets; they are not estimates of packages saved by dropping a
 dependency. Native counts mean packages declaring
 `NeedsCompilation: yes`; source-build counts reflect cache availability
-at planning time.
+at planning time. `targets$preparation_requirements` counts the target's
+dependencies. The corresponding target row of `workload` also counts the
+target itself.
 
 Preparation creates reusable dependency binaries. Comparison still runs
 source checks of each selected target against both released and

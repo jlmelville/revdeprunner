@@ -59,7 +59,7 @@
 <th>Reason for the division</th>
 </tr></thead><tbody><tr><td>Checkpoint identity, I/O, and saved-state admission</td>
 <td><a href="https://github.com/jlmelville/revdeprunner/blob/main/R/revdep-checkpoints.R" class="external-link">revdep-checkpoints.R</a></td>
-<td>Owns checkpoint formats and the checks needed when reading them. Public coordinators choose when to save.</td>
+<td>Owns checkpoint formats, the workspace lock and saved-state admission. Public coordinators choose when to save.</td>
 </tr><tr><td>Current execution environment</td>
 <td><a href="https://github.com/jlmelville/revdeprunner/blob/main/R/revdep-runtime.R" class="external-link">revdep-runtime.R</a></td>
 <td>Resolves storage roots, R compatibility, platform support, and public time budgets.</td>
@@ -117,7 +117,7 @@
 <td>Projects frozen inputs into source-type or native macOS binary repositories according to R package type, and verifies their indexes and contents.</td>
 </tr><tr><td>Stock runtime</td>
 <td><a href="https://github.com/jlmelville/revdeprunner/blob/main/R/stock-runtime.R" class="external-link">stock-runtime.R</a></td>
-<td>Guards upstream tool provenance and private entry points, constructs the child environment, and launches comparison processes.</td>
+<td>Guards upstream tool provenance and private entry points, constructs the child environment, and launches the isolated <a href="https://github.com/jlmelville/revdeprunner/blob/main/inst/stock/probe.R" class="external-link">probe</a> and <a href="https://github.com/jlmelville/revdeprunner/blob/main/inst/stock/worker.R" class="external-link">worker</a>.</td>
 </tr><tr><td>Stock database</td>
 <td><a href="https://github.com/jlmelville/revdeprunner/blob/main/R/stock-database.R" class="external-link">stock-database.R</a></td>
 <td>Observes stock progress and resets unfinished work for retry while retaining completed target pairs.</td>
@@ -135,6 +135,7 @@
 </tr></tbody></table></div>
 <div class="section level2">
 <h2 id="durable-state-and-recovery">Durable state and recovery<a class="anchor" aria-label="anchor" href="#durable-state-and-recovery"></a></h2>
+<p>Preparation and checking share a nonblocking file lock beside the preparation checkpoint. The lock survives checkpoint replacement and the OS releases it on process exit. The run ID incorporates the resolved data root. Keep both roots stable when resuming.</p>
 <p>The data root retains checkpoints and source/binary artifacts. The runs root contains working libraries, stock workspaces, and logs. Removing working state must allow reconstruction from durable artifacts; it must not force completed comparisons to run again. A saved successful load does not prove that a binary still loads in the current environment.</p>
 <pre class="mermaid"><code>flowchart TD
     A[Admit saved preparation and current inputs] --&gt; B[Restore libraries and verify loadability]
@@ -148,6 +149,7 @@
     G --&gt; H</code></pre>
 <p><code>repeat_checks = TRUE</code> explicitly starts a fresh comparison. Candidate content, preparation artifacts, or comparison environment changes select a different comparison identity. An interrupted subject installation can be restarted in a fresh workspace only after checking that no completed pair would be discarded. Checkpoint publication uses a temporary file and rename.</p>
 <p>These contracts are exercised by <a href="https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-revdep-run.R" class="external-link">public workflow tests</a>, <a href="https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-comparison-recovery.R" class="external-link">comparison recovery</a>, <a href="https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-installation-recovery.R" class="external-link">installation recovery</a>, and <a href="https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-binary-loadability.R" class="external-link">loadability tests</a>.</p>
+<p>Source and baseline paths include a checksum. Flat indexes serve discovery and can change without replacing a previous acquisition. Only a local build writes a binary receipt. Planning and preparation select automatic hits in dependency order, checking the binary digest, source checksum, lane and hard dependency identities. The release contributes its own checksum and dependencies. Candidate-only edges do not affect its installation. Explicit external cache paths opt into trusting provider binaries. The archive’s location determines whether it is external. Copying one never creates a local build receipt.</p>
 </div>
 <div class="section level2">
 <h2 id="platform-boundaries">Platform boundaries<a class="anchor" aria-label="anchor" href="#platform-boundaries"></a></h2>
@@ -163,7 +165,7 @@
 <td>Public coordinators validate controls. <code>validate_public_revdep_plan()</code> admits a caller-supplied plan and its frozen metadata before request creation. <a href="https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-revdep-run.R" class="external-link">Corruption tests</a> protect this route.</td>
 </tr><tr><td>Saved preparation</td>
 <td>
-<code>validate_revdep_prepare_state()</code> checks checkpoint structure and bindings. It is not a full context validator. Preparation then admits context and prior gate evidence through <code>prepare_dependency_universe()</code>; checking explicitly calls <code>validate_preparation_report()</code> before restoration or loadability. <a href="https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-comparison-admission.R" class="external-link">Comparison admission tests</a> protect the latter ordering.</td>
+<code>validate_revdep_prepare_state()</code> checks checkpoint structure and bindings. It is not a full context validator. Preparation then admits context and prior gate evidence through <code>prepare_dependency_universe()</code>; checking calls <code>validate_preparation_report()</code> before restoration or loadability. <a href="https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-comparison-admission.R" class="external-link">Comparison admission tests</a> protect the latter ordering.</td>
 </tr><tr><td>Saved comparison</td>
 <td>
 <code>validate_revdep_check_state()</code> checks identity and result evidence. Completed-result reuse validates durable evidence without requiring historical workspaces or logs to exist. Resuming a worker additionally validates its live initialization.</td>
@@ -174,6 +176,7 @@
 </tr><tr><td>Newly accumulated progress</td>
 <td>Report construction validates changing rows, artifact references, and identities. It relies on already admitted immutable context. <a href="https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-contracts-preparation.R" class="external-link">Report tests</a> protect consistency.</td>
 </tr></tbody></table><p>Context construction uses the dependency graph that public plan admission checked against the snapshot. It binds that graph and the observed binary selections into the source plan. On resume, <code>validate_source_acquisition_plan()</code> checks the saved graph and verifies the adopted binary archives before preparation uses them.</p>
+<p>A named retry validates the complete preparation report. It uses one set of packages for restoration, namespace checks and staging, combining the requested targets’ requirements with the hard dependencies of both subject versions. Staging checks the repository indexes. The adapter verifies staged archive hashes just before starting or resuming a worker.</p>
 </div>
 <div class="section level2">
 <h2 id="why-retain-a-helper">Why retain a helper?<a class="anchor" aria-label="anchor" href="#why-retain-a-helper"></a></h2>

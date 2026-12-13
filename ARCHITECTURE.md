@@ -30,7 +30,7 @@ records progress.
 
 | Responsibility | Files | Reason for the division |
 |----|----|----|
-| Checkpoint identity, I/O, and saved-state admission | [revdep-checkpoints.R](https://github.com/jlmelville/revdeprunner/blob/main/R/revdep-checkpoints.R) | Owns checkpoint formats and the checks needed when reading them. Public coordinators choose when to save. |
+| Checkpoint identity, I/O, and saved-state admission | [revdep-checkpoints.R](https://github.com/jlmelville/revdeprunner/blob/main/R/revdep-checkpoints.R) | Owns checkpoint formats, the workspace lock and saved-state admission. Public coordinators choose when to save. |
 | Current execution environment | [revdep-runtime.R](https://github.com/jlmelville/revdeprunner/blob/main/R/revdep-runtime.R) | Resolves storage roots, R compatibility, platform support, and public time budgets. |
 | Public preparation and comparison presentation | [revdep-results.R](https://github.com/jlmelville/revdeprunner/blob/main/R/revdep-results.R) | Converts private evidence into summaries, cumulative subprocess timings, and problem tables; owns their print methods. |
 | Candidate inputs | [candidate-dependencies.R](https://github.com/jlmelville/revdeprunner/blob/main/R/candidate-dependencies.R), [checkout-snapshot.R](https://github.com/jlmelville/revdeprunner/blob/main/R/checkout-snapshot.R) | Dependency declarations govern preparation; content fingerprints govern comparison reuse. Git metadata does not define candidate identity. |
@@ -44,13 +44,18 @@ records progress.
 | Stock adapter coordination | [stock-revdepcheck.R](https://github.com/jlmelville/revdeprunner/blob/main/R/stock-revdepcheck.R) | Binds prepared inputs into an initialization, then combines execution and observations into a comparison result. |
 | Stock workspace | [stock-workspace.R](https://github.com/jlmelville/revdeprunner/blob/main/R/stock-workspace.R) | Owns copied checkouts, private libraries, pinned upstream workspace paths (including macOS `.noindex` directories), and cleanup of an unfinished initialization. |
 | Stock repositories | [stock-repositories.R](https://github.com/jlmelville/revdeprunner/blob/main/R/stock-repositories.R) | Projects frozen inputs into source-type or native macOS binary repositories according to R package type, and verifies their indexes and contents. |
-| Stock runtime | [stock-runtime.R](https://github.com/jlmelville/revdeprunner/blob/main/R/stock-runtime.R) | Guards upstream tool provenance and private entry points, constructs the child environment, and launches comparison processes. |
+| Stock runtime | [stock-runtime.R](https://github.com/jlmelville/revdeprunner/blob/main/R/stock-runtime.R) | Guards upstream tool provenance and private entry points, constructs the child environment, and launches the isolated [probe](https://github.com/jlmelville/revdeprunner/blob/main/inst/stock/probe.R) and [worker](https://github.com/jlmelville/revdeprunner/blob/main/inst/stock/worker.R). |
 | Stock database | [stock-database.R](https://github.com/jlmelville/revdeprunner/blob/main/R/stock-database.R) | Observes stock progress and resets unfinished work for retry while retaining completed target pairs. |
 | Stock outcomes | [stock-results.R](https://github.com/jlmelville/revdeprunner/blob/main/R/stock-results.R) | Interprets old/new results, normalizes upstream metadata, and validates comparison evidence, including saved results. |
 | Stock diagnostics | [stock-diagnostics.R](https://github.com/jlmelville/revdeprunner/blob/main/R/stock-diagnostics.R) | Extracts actionable failure details and log paths without changing outcome classification. |
 | Progress and package metadata | [progress.R](https://github.com/jlmelville/revdeprunner/blob/main/R/progress.R), [revdeprunner-package.R](https://github.com/jlmelville/revdeprunner/blob/main/R/revdeprunner-package.R) | Progress messages and package documentation have no ownership of execution state. |
 
 ## Durable state and recovery
+
+Preparation and checking share a nonblocking file lock beside the
+preparation checkpoint. The lock survives checkpoint replacement and the
+OS releases it on process exit. The run ID incorporates the resolved
+data root. Keep both roots stable when resuming.
 
 The data root retains checkpoints and source/binary artifacts. The runs
 root contains working libraries, stock workspaces, and logs. Removing
@@ -86,6 +91,16 @@ recovery](https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/te
 recovery](https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-installation-recovery.R),
 and [loadability
 tests](https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-binary-loadability.R).
+
+Source and baseline paths include a checksum. Flat indexes serve
+discovery and can change without replacing a previous acquisition. Only
+a local build writes a binary receipt. Planning and preparation select
+automatic hits in dependency order, checking the binary digest, source
+checksum, lane and hard dependency identities. The release contributes
+its own checksum and dependencies. Candidate-only edges do not affect
+its installation. Explicit external cache paths opt into trusting
+provider binaries. The archive’s location determines whether it is
+external. Copying one never creates a local build receipt.
 
 ## Platform boundaries
 
@@ -128,7 +143,7 @@ validation.
 | Boundary | Admission and evidence |
 |----|----|
 | Public arguments and supplied plans | Public coordinators validate controls. `validate_public_revdep_plan()` admits a caller-supplied plan and its frozen metadata before request creation. [Corruption tests](https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-revdep-run.R) protect this route. |
-| Saved preparation | `validate_revdep_prepare_state()` checks checkpoint structure and bindings. It is not a full context validator. Preparation then admits context and prior gate evidence through `prepare_dependency_universe()`; checking explicitly calls `validate_preparation_report()` before restoration or loadability. [Comparison admission tests](https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-comparison-admission.R) protect the latter ordering. |
+| Saved preparation | `validate_revdep_prepare_state()` checks checkpoint structure and bindings. It is not a full context validator. Preparation then admits context and prior gate evidence through `prepare_dependency_universe()`; checking calls `validate_preparation_report()` before restoration or loadability. [Comparison admission tests](https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-comparison-admission.R) protect the latter ordering. |
 | Saved comparison | `validate_revdep_check_state()` checks identity and result evidence. Completed-result reuse validates durable evidence without requiring historical workspaces or logs to exist. Resuming a worker additionally validates its live initialization. |
 | Archives and filesystem effects | Archive readers check actual payload and checksums. Path checks precede publication, installation, and owned-workspace cleanup. Rechecking here can be necessary because external files can change after earlier admission. See [archive tests](https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-cache-observe.R) and [path tests](https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-contracts-path.R). |
 | Child processes and upstream tooling | Process status, database observations, library isolation, runtime provenance, and returned results are checked at the adapter boundary. See [stock adapter tests](https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-stock-revdepcheck.R) and [metadata normalization tests](https://github.com/jlmelville/revdeprunner/blob/main/tests/testthat/test-comparison-metadata.R). |
@@ -139,6 +154,13 @@ admission checked against the snapshot. It binds that graph and the
 observed binary selections into the source plan. On resume,
 `validate_source_acquisition_plan()` checks the saved graph and verifies
 the adopted binary archives before preparation uses them.
+
+A named retry validates the complete preparation report. It uses one set
+of packages for restoration, namespace checks and staging, combining the
+requested targets’ requirements with the hard dependencies of both
+subject versions. Staging checks the repository indexes. The adapter
+verifies staged archive hashes just before starting or resuming a
+worker.
 
 ## Why retain a helper?
 
