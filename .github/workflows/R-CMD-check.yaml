@@ -39,8 +39,19 @@ jobs:
         with:
           persist-credentials: false
 
+      # Avoid the Homebrew utilities install on Intel until r-lib/actions#1129 is resolved.
+      - name: Install the Intel macOS release of R
+        if: matrix.config.os == 'macos-15-intel'
+        shell: bash
+        run: |
+          version=$(curl -fsSL --retry 3 https://api.r-hub.io/rversions/resolve/release/mac/x86_64 | jq -er .version)
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/R.pkg" \
+            "https://cran.r-project.org/bin/macosx/big-sur-x86_64/base/R-$version-x86_64.pkg"
+          sudo installer -pkg "$RUNNER_TEMP/R.pkg" -target /
+
       - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
         with:
+          install-r: ${{ matrix.config.os != 'macos-15-intel' }}
           r-version: ${{ matrix.config.r }}
           http-user-agent: ${{ matrix.config.http-user-agent }}
           use-public-rspm: true
