@@ -228,6 +228,24 @@ validate_preparation_report <- function(
   snapshot,
   lane
 ) {
+  validate_dependency_universe(universe, cohort, snapshot)
+  validate_preparation_report_in_context(
+    report,
+    universe,
+    cohort,
+    snapshot,
+    lane
+  )
+}
+
+# Gate admission has already validated the universe through its source plan.
+validate_preparation_report_in_context <- function(
+  report,
+  universe,
+  cohort,
+  snapshot,
+  lane
+) {
   validate_composite_contract_record(
     report,
     c(
@@ -255,7 +273,6 @@ validate_preparation_report <- function(
   validate_sha256_identity(report$cohort_id, "cohort_id")
   validate_sha256_identity(report$universe_id, "universe_id")
   validate_sha256_identity(report$lane_id, "lane_id")
-  validate_dependency_universe(universe, cohort, snapshot)
   validate_compatibility_lane(lane)
   if (!identical(report$snapshot_id, snapshot$snapshot_id)) {
     stop("Preparation report does not belong to this snapshot.", call. = FALSE)
@@ -673,37 +690,43 @@ preparation_artifact_table_fields <- function() {
   )
 }
 
+# Records have scalar character fields. Assemble columns directly, validating
+# each record once here or when reconstructing it from a saved table.
+preparation_record_table <- function(records, fields) {
+  columns <- lapply(fields, function(field) {
+    vapply(records, `[[`, character(1L), field, USE.NAMES = FALSE)
+  })
+  as.data.frame(
+    stats::setNames(columns, fields),
+    stringsAsFactors = FALSE,
+    optional = TRUE
+  )
+}
+
+validate_preparation_binary_lane <- function(artifact, lane) {
+  validate_artifact_identity(artifact)
+  if (
+    identical(artifact$archive_type, "binary") &&
+      !identical(artifact$lane_id, lane$lane_id)
+  ) {
+    stop(
+      "A preparation binary artifact belongs to another lane.",
+      call. = FALSE
+    )
+  }
+}
+
 normalize_preparation_artifacts <- function(artifacts, lane) {
   if (!is.list(artifacts)) {
     stop("`artifacts` must be a list of artifact identities.", call. = FALSE)
   }
-  if (length(artifacts) == 0L) {
-    values <- stats::setNames(
-      replicate(
-        length(preparation_artifact_table_fields()),
-        character(),
-        simplify = FALSE
-      ),
-      preparation_artifact_table_fields()
-    )
-    return(as.data.frame(values, stringsAsFactors = FALSE, optional = TRUE))
+  for (artifact in artifacts) {
+    validate_preparation_binary_lane(artifact, lane)
   }
-  rows <- lapply(artifacts, function(artifact) {
-    validate_artifact_identity(artifact)
-    if (
-      identical(artifact$archive_type, "binary") &&
-        !identical(artifact$lane_id, lane$lane_id)
-    ) {
-      stop(
-        "A preparation binary artifact belongs to another lane.",
-        call. = FALSE
-      )
-    }
-    as.data.frame(unclass(artifact), stringsAsFactors = FALSE, optional = TRUE)
-  })
-  table <- do.call(rbind, rows)
-  rownames(table) <- NULL
-  normalize_preparation_artifact_table(table, lane)
+  order_preparation_artifacts(preparation_record_table(
+    artifacts,
+    preparation_artifact_table_fields()
+  ))
 }
 
 normalize_preparation_artifact_table <- function(artifacts, lane) {
@@ -713,24 +736,19 @@ normalize_preparation_artifact_table <- function(artifacts, lane) {
     "artifacts",
     allow_na = "lane_id"
   )
-  if (anyDuplicated(artifacts$artifact_id)) {
-    stop("Preparation artifacts must have unique identities.", call. = FALSE)
-  }
   for (row in seq_len(nrow(artifacts))) {
     artifact <- structure(
       as.list(artifacts[row, , drop = FALSE]),
       class = "revdeprunner_artifact_identity"
     )
-    validate_artifact_identity(artifact)
-    if (
-      identical(artifact$archive_type, "binary") &&
-        !identical(artifact$lane_id, lane$lane_id)
-    ) {
-      stop(
-        "A preparation binary artifact belongs to another lane.",
-        call. = FALSE
-      )
-    }
+    validate_preparation_binary_lane(artifact, lane)
+  }
+  order_preparation_artifacts(artifacts)
+}
+
+order_preparation_artifacts <- function(artifacts) {
+  if (anyDuplicated(artifacts$artifact_id)) {
+    stop("Preparation artifacts must have unique identities.", call. = FALSE)
   }
   artifacts <- artifacts[
     order(artifacts$artifact_id, method = "radix"),
@@ -879,26 +897,13 @@ normalize_preparation_attempts <- function(attempts, requirements) {
   if (!is.list(attempts)) {
     stop("`attempts` must be a list of preparation attempts.", call. = FALSE)
   }
-  if (length(attempts) == 0L) {
-    values <- stats::setNames(
-      replicate(
-        length(preparation_attempt_table_fields()),
-        character(),
-        simplify = FALSE
-      ),
-      preparation_attempt_table_fields()
-    )
-    values$exit_status <- rep(NA_character_, 0L)
-    values$diagnostic_excerpt <- rep(NA_character_, 0L)
-    return(as.data.frame(values, stringsAsFactors = FALSE, optional = TRUE))
-  }
-  rows <- lapply(attempts, function(attempt) {
+  for (attempt in attempts) {
     validate_preparation_attempt(attempt)
-    as.data.frame(unclass(attempt), stringsAsFactors = FALSE, optional = TRUE)
-  })
-  table <- do.call(rbind, rows)
-  rownames(table) <- NULL
-  normalize_preparation_attempt_table(table, requirements)
+  }
+  order_preparation_attempts(
+    preparation_record_table(attempts, preparation_attempt_table_fields()),
+    requirements
+  )
 }
 
 normalize_preparation_attempt_table <- function(attempts, requirements) {
@@ -908,7 +913,17 @@ normalize_preparation_attempt_table <- function(attempts, requirements) {
     "attempts",
     allow_na = c("exit_status", "diagnostic_excerpt")
   )
-  required <- preparation_required_packages(requirements)
+  for (row in seq_len(nrow(attempts))) {
+    attempt <- structure(
+      as.list(attempts[row, , drop = FALSE]),
+      class = "revdeprunner_preparation_attempt"
+    )
+    validate_preparation_attempt(attempt)
+  }
+  order_preparation_attempts(attempts, requirements)
+}
+
+order_preparation_attempts <- function(attempts, requirements) {
   if (anyDuplicated(attempts$attempt_id)) {
     stop("Preparation attempts must have unique identities.", call. = FALSE)
   }
@@ -916,23 +931,13 @@ normalize_preparation_attempt_table <- function(attempts, requirements) {
   if (anyDuplicated(paths)) {
     stop("Preparation raw-log paths must be unique.", call. = FALSE)
   }
-  for (row in seq_len(nrow(attempts))) {
-    attempt <- structure(
-      as.list(attempts[row, , drop = FALSE]),
-      class = "revdeprunner_preparation_attempt"
+  required <- preparation_required_packages(requirements)
+  versions <- required$version[match(attempts$package, required$package)]
+  if (anyNA(versions) || any(attempts$version != versions)) {
+    stop(
+      "Preparation attempt does not match a required package.",
+      call. = FALSE
     )
-    validate_preparation_attempt(attempt)
-    index <- match(attempt$package, required$package)
-    if (
-      is.na(index) ||
-        is.na(required$version[[index]]) ||
-        !identical(attempt$version, required$version[[index]])
-    ) {
-      stop(
-        "Preparation attempt does not match a required package.",
-        call. = FALSE
-      )
-    }
   }
   attempts <- attempts[
     order(

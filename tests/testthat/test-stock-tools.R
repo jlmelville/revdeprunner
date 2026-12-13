@@ -2,6 +2,7 @@
 # independently require installed dependencies and exercise the real guard.
 test_that("the stock adapter rejects incompatible installed tool provenance", {
   skip_if_stock_tools_unavailable()
+  expect_true("get_repos" %in% revdeprunner:::stock_adapter_internals())
   observed <- revdeprunner:::stock_adapter_provenance()
   for (field in c("version", "remote_sha")) {
     changed <- observed
@@ -16,8 +17,10 @@ test_that("the stock adapter rejects incompatible installed tool provenance", {
         stock_adapter_provenance = function() changed,
         .package = "revdeprunner"
       ),
-      "requires the pinned revdepcheck",
-      fixed = TRUE
+      paste0(
+        "requires the pinned revdepcheck.*Installed: revdepcheck .*",
+        changed[[field]][[1L]]
+      )
     )
   }
 })

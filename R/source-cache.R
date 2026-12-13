@@ -26,9 +26,10 @@ source_cache_archive_name <- function(package, version, source_url) {
 publish_source_cache_artifact <- function(
   source_path,
   artifact,
-  source_url,
+  source,
   path_plan
 ) {
+  source_url <- source$source_url[[1L]]
   validate_artifact_identity(artifact)
   if (!identical(artifact$archive_type, "source")) {
     stop("Only source artifacts belong in the source cache.", call. = FALSE)
@@ -45,49 +46,16 @@ publish_source_cache_artifact <- function(
     source_acquisition_archive_name(source_url)
   )
 
-  cache_root <- ensure_revdep_directory(
-    runner_source_cache_contrib(path_plan),
-    "runner source cache"
+  # Checkpoints reference the checksum-specific copy. The flat repository
+  # below is only a discovery index and can move to another revision.
+  pinned <- source_acquisition_cache_path(path_plan, source, artifact$sha256)
+  validate_runtime_derived_path(
+    dirname(pinned),
+    path_plan$data_root,
+    "source artifact"
   )
-  cache_path <- file.path(cache_root, archive_name)
-  if (!path_is_link(cache_path) && utils::file_test("-f", cache_path)) {
-    observed <- digest::digest(
-      cache_path,
-      algo = "sha256",
-      file = TRUE,
-      serialize = FALSE
-    )
-    if (identical(observed, artifact$sha256)) {
-      cranlike::add_PACKAGES(archive_name, dir = cache_root)
-      return(normalizePath(cache_path, winslash = "/", mustWork = TRUE))
-    }
-  }
-
-  staged <- tempfile(
-    pattern = ".source-",
-    tmpdir = cache_root,
-    fileext = package_archive_suffix(archive_name)
-  )
-  on.exit(unlink(staged, force = TRUE), add = TRUE)
-  if (
-    !file.copy(
-      source_path,
-      staged,
-      overwrite = FALSE,
-      copy.mode = FALSE,
-      copy.date = FALSE
-    )
-  ) {
-    stop("Unable to copy the source into runner cache staging.", call. = FALSE)
-  }
-  validate_package_archive(staged, artifact, archive_name)
-  if (!file.rename(staged, cache_path)) {
-    stop("Unable to publish the source to the runner cache.", call. = FALSE)
-  }
-  cranlike::add_PACKAGES(archive_name, dir = cache_root)
-  cache_path <- normalizePath(cache_path, winslash = "/", mustWork = TRUE)
-  validate_package_archive(cache_path, artifact, archive_name)
-  cache_path
+  pinned <- pin_cache_artifact(source_path, pinned, artifact, archive_name)
+  publish_cache_index(pinned, artifact, runner_source_cache_contrib(path_plan))
 }
 
 find_cached_source <- function(source, observations, path_plan) {

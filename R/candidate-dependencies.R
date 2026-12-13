@@ -17,27 +17,11 @@ read_candidate_dependencies <- function(package_root) {
   rows <- list()
   for (field in fields) {
     value <- description[[1L, field]]
-    dependencies <- parse_stock_dependency_field(value, field)
-    if (!length(dependencies)) {
-      next
-    }
-    entries <- trimws(strsplit(
-      sub(",[[:space:]]*$", "", value),
-      ",",
-      fixed = TRUE
-    )[[1L]])
-    for (entry in entries) {
-      package <- parse_stock_dependency_entry(entry, field)
-      constraint <- regmatches(
+    for (entry in stock_dependency_entries(value, field)) {
+      rows[[length(rows) + 1L]] <- parse_stock_dependency_entry(
         entry,
-        regexec("\\((>=|<=|==|!=|>|<)[[:space:]]+([^() ]+)\\)$", entry)
-      )[[1L]]
-      rows[[length(rows) + 1L]] <- data.frame(
-        dependency = package,
-        relationship = field,
-        operator = if (length(constraint)) constraint[[2L]] else "",
-        version = if (length(constraint)) constraint[[3L]] else "",
-        stringsAsFactors = FALSE
+        field,
+        details = TRUE
       )
     }
   }
@@ -120,7 +104,9 @@ validate_candidate_dependency_versions <- function(
         as.numeric(sub("^r", "", version)) - as.numeric(sub("^r", "", required))
       )
     } else {
-      utils::compareVersion(version, required)
+      actual <- package_version(version)
+      minimum <- package_version(required)
+      as.integer(actual > minimum) - as.integer(actual < minimum)
     }
     satisfied <- switch(
       dependencies$operator[[row]],

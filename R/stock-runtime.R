@@ -24,6 +24,7 @@ stock_adapter_internals <- function() {
     "deps_opts",
     "dir_setup",
     "dir_find",
+    "get_repos",
     "revdep_install",
     "rcmdcheck_status"
   )
@@ -121,15 +122,17 @@ require_stock_adapter_tools <- function() {
   observed <- stock_adapter_provenance()
   expected <- stock_adapter_expected_provenance()
   if (!identical(observed, expected)) {
+    describe <- function(x) {
+      paste(
+        sprintf("%s %s (%s)", x$package, x$version, x$remote_sha),
+        collapse = ", "
+      )
+    }
     stop(
-      sprintf(
-        paste0(
-          "The stock adapter requires the pinned revdepcheck %s ",
-          "and crancache %s revisions."
-        ),
-        expected$version[expected$package == "revdepcheck"],
-        expected$version[expected$package == "crancache"]
-      ),
+      "The stock adapter requires the pinned ",
+      describe(expected),
+      ". Installed: ",
+      describe(observed),
       call. = FALSE
     )
   }
@@ -208,8 +211,10 @@ observe_stock_runtime <- function(
   arguments <- c(
     "--vanilla",
     "--slave",
-    "-e",
-    stock_adapter_runtime_expression(),
+    paste0(
+      "--file=",
+      system.file("stock", "probe.R", package = "revdeprunner", mustWork = TRUE)
+    ),
     "--args",
     files[["request"]],
     files[["result"]],
@@ -255,42 +260,6 @@ observe_stock_runtime <- function(
   )
   validate_stock_runtime_observation(observation, targets, temp_root)
   observation
-}
-
-stock_adapter_runtime_expression <- function() {
-  paste(
-    "args <- commandArgs(TRUE)",
-    "request <- readRDS(args[[1L]])",
-    "missing <- request$packages[!vapply(request$packages, requireNamespace, logical(1L), quietly = TRUE)]",
-    "if (length(missing) > 0L) stop(paste('missing stock packages:', paste(missing, collapse = ', ')))",
-    "namespace <- asNamespace('revdepcheck')",
-    "supported <- vapply(request$internals, exists, logical(1L), envir = namespace, inherits = FALSE)",
-    "if (any(!supported)) stop('unsupported stock internal API')",
-    paste0(
-      "provenance <- data.frame(package = request$packages, ",
-      "version = vapply(request$packages, function(package) ",
-      "as.character(utils::packageVersion(package)), character(1L)), ",
-      "remote_sha = vapply(request$packages, function(package) { ",
-      "sha <- utils::packageDescription(package)[['RemoteSha']]; ",
-      "if (is.null(sha) || length(sha) != 1L || is.na(sha) || ",
-      "!nzchar(sha)) NA_character_ else sha }, character(1L)), ",
-      "stringsAsFactors = FALSE)"
-    ),
-    "rownames(provenance) <- NULL",
-    "options(repos = c(CRAN = args[[3L]]), BioC_mirror = args[[4L]])",
-    paste0(
-      "dependencies <- lapply(request$targets, function(target) ",
-      "sort(revdepcheck:::deps_opts(target, ",
-      "exclude = request$runner_supplied)$package, method = 'radix'))"
-    ),
-    "names(dependencies) <- request$targets",
-    paste0(
-      "saveRDS(list(provenance = provenance, dependencies = dependencies, ",
-      "tempdir = normalizePath(tempdir(), winslash = '/', mustWork = TRUE)), ",
-      "args[[2L]])"
-    ),
-    sep = "; "
-  )
 }
 
 validate_stock_runtime_observation <- function(
@@ -339,12 +308,13 @@ stock_target_dependencies <- function(
   dependencies <- universe$dependencies
   if (nrow(universe$candidate_dependencies)) {
     dependencies <- discover_dependency_universe(
-      universe$targets,
+      universe$targets[universe$targets$package %in% targets, , drop = FALSE],
       snapshot$packages,
       universe$runner_supplied,
       universe$base_packages,
       snapshot$repositories,
-      target_repos = target_repos
+      target_repos = target_repos,
+      selected = universe$targets$package
     )$dependencies
   }
   expected <- dependencies[
@@ -480,38 +450,18 @@ run_stock_revdepcheck_process <- function(
   process_timeout_seconds,
   verbose = FALSE
 ) {
-  expression <- paste(
-    "args <- commandArgs(TRUE)",
-    "options(repos = c(CRAN = args[[2L]]), BioC_mirror = args[[3L]])",
-    "env <- revdepcheck::revdep_env_vars()",
-    paste0(
-      "ns <- asNamespace('revdepcheck'); ",
-      # A verbose progress read can overlap a commit in this writer process.
-      # SQLite's busy timeout belongs to the connection that performs the write.
-      "invisible(DBI::dbExecute(get('db', ns)(args[[1L]]), 'PRAGMA busy_timeout = 5000')); ",
-      "if (identical(get('db_metadata_get', ns)(args[[1L]], 'todo'), 'install')) ",
-      "{ get('revdep_install', ns)(args[[1L]], quiet = FALSE, env = env, bioc = FALSE, cran = FALSE); ",
-      # On Apple Silicon the pinned runner does not turn install warnings into
-      # errors. Keep a failed subject install resumable and out of comparisons.
-      "subject <- read.dcf(file.path(args[[1L]], 'DESCRIPTION'), fields = 'Package')[[1L]]; ",
-      "for (side in c('old', 'new')) { ",
-      "description <- file.path(get('dir_find', ns)(args[[1L]], side), subject, 'DESCRIPTION'); ",
-      "if (!file.exists(description)) { ",
-      "get('db_metadata_set', ns)(args[[1L]], 'todo', 'install'); ",
-      "stop(paste('Stock subject installation failed:', side, subject)) } } }"
-    ),
-    paste0(
-      "revdepcheck::revdep_check(args[[1L]], quiet = TRUE, ",
-      "timeout = as.difftime(as.numeric(args[[4L]]), units = 'secs'), ",
-      "num_workers = 1L, bioc = FALSE, cran = FALSE, env = env)"
-    ),
-    sep = "; "
-  )
   arguments <- c(
     "--vanilla",
     "--slave",
-    "-e",
-    expression,
+    paste0(
+      "--file=",
+      system.file(
+        "stock",
+        "worker.R",
+        package = "revdeprunner",
+        mustWork = TRUE
+      )
+    ),
     "--args",
     paths$checkout,
     repository_settings[["CRAN"]],

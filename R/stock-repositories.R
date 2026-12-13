@@ -7,8 +7,13 @@ stock_binary_contrib_path <- function(cache, pkg_type = .Platform$pkgType) {
   utils::contrib.url(file.path(cache, "cran"), type = pkg_type)
 }
 
-seed_stock_binary_cache <- function(gate, context, contrib_path) {
-  manifest <- stock_binary_manifest(gate, context)
+seed_stock_binary_cache <- function(
+  gate,
+  context,
+  contrib_path,
+  required = gate$report$results$package
+) {
+  manifest <- stock_binary_manifest(gate, context, required)
   seed_stock_cache_repository(
     manifest$cache_path,
     manifest[c("package", "version", "archive_name", "sha256")],
@@ -16,8 +21,13 @@ seed_stock_binary_cache <- function(gate, context, contrib_path) {
   )
 }
 
-stock_binary_manifest <- function(gate, context) {
+stock_binary_manifest <- function(
+  gate,
+  context,
+  required = gate$report$results$package
+) {
   results <- gate$report$results
+  results <- results[results$package %in% required, , drop = FALSE]
   rows <- lapply(seq_len(nrow(results)), function(row) {
     result <- results[row, , drop = FALSE]
     artifact <- gate$report$artifacts[
@@ -44,11 +54,7 @@ stock_binary_manifest <- function(gate, context) {
     if (!identical(identity$artifact_id, artifact$artifact_id[[1L]])) {
       stop("Stock binary artifact identity is inconsistent.", call. = FALSE)
     }
-    cache_path <- stock_prepared_binary_path(
-      result$package[[1L]],
-      gate,
-      context
-    )
+    cache_path <- prepared_binary(result$package[[1L]], gate, context)$path
     data.frame(
       package = artifact$package[[1L]],
       version = artifact$version[[1L]],
@@ -69,19 +75,6 @@ stock_binary_manifest <- function(gate, context) {
   ]
   rownames(manifest) <- NULL
   manifest
-}
-
-stock_prepared_binary_path <- function(package, gate, context) {
-  if (package %in% names(gate$source_preparations)) {
-    path <- gate$source_preparations[[package]]$binary_path
-  } else {
-    selection <- context$binary_reuse$selections[[package]]
-    if (!identical(selection$status, "selected")) {
-      stop("Stock binary filename evidence is unavailable.", call. = FALSE)
-    }
-    path <- preparation_gate_hit_cache_path(selection, context)
-  }
-  path
 }
 
 stock_binary_archive_name <- function(
@@ -105,7 +98,9 @@ seed_stock_source_cache <- function(
   baseline,
   contrib_path,
   context,
-  source_archives = character()
+  source_archives = character(),
+  required = context$source_plan$sources$package,
+  verbose = FALSE
 ) {
   acquisitions <- gate$source_acquisitions
   source_rows <- context$source_plan$sources
@@ -113,6 +108,7 @@ seed_stock_source_cache <- function(
     source_archives,
     source_rows
   )
+  source_rows <- source_rows[source_rows$package %in% required, , drop = FALSE]
   observations <- normalize_cache_observations(
     context$binary_reuse$observations,
     context$path_plan
@@ -134,18 +130,12 @@ seed_stock_source_cache <- function(
         source_rows[row, , drop = FALSE]
       ))
     }
-    cached <- find_cached_source(
-      source_rows[row, , drop = FALSE],
-      observations,
-      context$path_plan
-    )
-    if (!is.null(cached)) {
-      return(cached)
-    }
     stock_acquire_source_for_binary(
       package,
       context$source_plan,
-      context$path_plan
+      context$path_plan,
+      observations,
+      verbose
     )
   })
   paths <- vapply(sources, `[[`, character(1L), "path")
@@ -242,10 +232,22 @@ stock_source_archive_override <- function(path, source) {
   )
 }
 
-stock_acquire_source_for_binary <- function(package, source_plan, path_plan) {
+stock_acquire_source_for_binary <- function(
+  package,
+  source_plan,
+  path_plan,
+  observations = NULL,
+  verbose = FALSE
+) {
   source <- source_acquisition_planned_row(source_plan, package)
   acquisition <- tryCatch(
-    acquire_source_artifact_in_context(package, source_plan, path_plan),
+    acquire_source_artifact_in_context(
+      package,
+      source_plan,
+      path_plan,
+      cache_observations = observations,
+      verbose = verbose
+    ),
     error = function(error) {
       stop(
         sprintf(
@@ -287,7 +289,6 @@ seed_stock_cache_repository <- function(sources, expected, contrib_path) {
       sources[[row]],
       "cache seed artifact"
     )
-    source_before <- artifact_file_snapshot(source)
     destination <- file.path(contrib_path, expected$archive_name[[row]])
     copied <- file.copy(
       source,
@@ -299,19 +300,6 @@ seed_stock_cache_repository <- function(sources, expected, contrib_path) {
     if (!isTRUE(copied)) {
       stop("Unable to copy an artifact into stock cache state.", call. = FALSE)
     }
-    observed <- digest::digest(
-      destination,
-      algo = "sha256",
-      file = TRUE,
-      serialize = FALSE
-    )
-    if (!identical(observed, expected$sha256[[row]])) {
-      stop(
-        "Stock cache artifact hash differs from its frozen input.",
-        call. = FALSE
-      )
-    }
-    validate_artifact_file_unchanged(source, source_before)
   }
   cranlike::add_PACKAGES(expected$archive_name, dir = contrib_path)
   expected <- expected[
@@ -320,11 +308,33 @@ seed_stock_cache_repository <- function(sources, expected, contrib_path) {
     drop = FALSE
   ]
   rownames(expected) <- NULL
-  validate_stock_cache_repository(contrib_path, expected)
+  validate_stock_cache_indexes(contrib_path, expected)
   expected
 }
 
+# Recheck staged payloads at worker handoff, including after a resume.
 validate_stock_cache_repository <- function(contrib_path, expected) {
+  validate_stock_cache_indexes(contrib_path, expected)
+  for (i in seq_len(nrow(expected))) {
+    path <- file.path(contrib_path, expected$archive_name[[i]])
+    observed <- digest::digest(
+      path,
+      algo = "sha256",
+      file = TRUE,
+      serialize = FALSE
+    )
+    if (!identical(observed, expected$sha256[[i]])) {
+      stop(
+        "Stock cache artifact hash differs from its frozen input: ",
+        path,
+        call. = FALSE
+      )
+    }
+  }
+  invisible(contrib_path)
+}
+
+validate_stock_cache_indexes <- function(contrib_path, expected) {
   contrib_path <- normalize_runtime_anchor(
     contrib_path,
     "stock cache repository"
@@ -454,7 +464,6 @@ initialize_stock_empty_contribs <- function(root) {
 }
 
 initialize_stock_empty_repositories <- function(root, snapshot) {
-  validate_repository_snapshot(snapshot)
   cran_root <- file.path(root, "cran")
   bioc_root <- file.path(root, "bioc")
   dir.create(cran_root)

@@ -49,6 +49,7 @@ normalize_artifact_path <- function(path, path_plan) {
     runtime_role_path(path_plan, "run"),
     file.path(runtime_role_path(path_plan, "binary-cache"), "src", "contrib"),
     file.path(runtime_role_path(path_plan, "binary-cache"), "artifacts"),
+    file.path(runtime_role_path(path_plan, "source-cache"), "artifacts"),
     file.path(runtime_role_path(path_plan, "source-cache"), "src", "contrib")
   )
   contained <- vapply(
@@ -177,4 +178,57 @@ normalize_regular_artifact_file <- function(path, label) {
     )
   }
   normalizePath(expanded, winslash = "/", mustWork = TRUE)
+}
+
+pin_cache_artifact <- function(source_path, path, artifact, archive_name) {
+  ensure_revdep_directory(dirname(path), "immutable archive storage")
+  if (!file.exists(path)) {
+    staged <- tempfile(
+      ".artifact-",
+      tmpdir = dirname(path),
+      fileext = package_archive_suffix(archive_name)
+    )
+    on.exit(unlink(staged, force = TRUE), add = TRUE)
+    if (!file.copy(source_path, staged, copy.mode = FALSE, copy.date = FALSE)) {
+      stop("Unable to stage an immutable archive.", call. = FALSE)
+    }
+    validate_package_archive(staged, artifact, archive_name)
+    # Link publication is atomic and cannot overwrite a concurrently published file.
+    if (!suppressWarnings(file.link(staged, path)) && !file.exists(path)) {
+      stop("Unable to publish an immutable archive.", call. = FALSE)
+    }
+  }
+  validate_package_archive(path, artifact, archive_name)
+  normalizePath(path, winslash = "/", mustWork = TRUE)
+}
+
+# This flat repository is a discovery index. Keep its mutable files separate
+# from the immutable archives referenced by saved preparations.
+publish_cache_index <- function(pinned, artifact, contrib) {
+  root <- ensure_revdep_directory(contrib, "runner cache")
+  name <- basename(pinned)
+  path <- file.path(root, name)
+  current <- !path_is_link(path) &&
+    utils::file_test("-f", path) &&
+    identical(
+      digest::digest(path, algo = "sha256", file = TRUE, serialize = FALSE),
+      artifact$sha256
+    )
+  if (!current) {
+    staged <- tempfile(
+      ".archive-",
+      tmpdir = root,
+      fileext = package_archive_suffix(name)
+    )
+    on.exit(unlink(staged, force = TRUE), add = TRUE)
+    if (!file.copy(pinned, staged, copy.mode = FALSE, copy.date = FALSE)) {
+      stop("Unable to stage the runner cache archive.", call. = FALSE)
+    }
+    validate_package_archive(staged, artifact, name)
+    if (!file.rename(staged, path)) {
+      stop("Unable to publish the runner cache archive.", call. = FALSE)
+    }
+  }
+  cranlike::add_PACKAGES(name, dir = root)
+  pinned
 }

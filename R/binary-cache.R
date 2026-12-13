@@ -23,52 +23,14 @@ publish_binary_cache_artifact <- function(
   source_path <- normalize_artifact_path(source_path, path_plan)
   archive_name <- validate_package_archive_name(archive_name)
   validate_package_archive(source_path, artifact, archive_name)
-  immutable_path <- pin_binary_cache_artifact(
+  pinned <- pin_cache_artifact(
     source_path,
+    binary_cache_artifact_path(artifact, path_plan, archive_name),
     artifact,
-    path_plan,
     archive_name
   )
 
-  cache_root <- ensure_revdep_directory(
-    runner_binary_cache_contrib(path_plan),
-    "runner binary cache"
-  )
-  cache_path <- file.path(cache_root, archive_name)
-  if (file.exists(cache_path)) {
-    observed <- digest::digest(
-      cache_path,
-      algo = "sha256",
-      file = TRUE,
-      serialize = FALSE
-    )
-    if (identical(observed, artifact$sha256)) {
-      cranlike::add_PACKAGES(archive_name, dir = cache_root)
-      return(immutable_path)
-    }
-  }
-
-  staged <- tempfile(
-    pattern = ".binary-",
-    tmpdir = cache_root,
-    fileext = package_archive_suffix(archive_name)
-  )
-  on.exit(unlink(staged, force = TRUE), add = TRUE)
-  copied <- file.copy(
-    immutable_path,
-    staged,
-    overwrite = FALSE,
-    copy.mode = FALSE,
-    copy.date = FALSE
-  )
-  if (!isTRUE(copied)) {
-    stop("Unable to copy the binary into runner cache staging.", call. = FALSE)
-  }
-  if (!file.rename(staged, cache_path)) {
-    stop("Unable to publish the binary to the runner cache.", call. = FALSE)
-  }
-  cranlike::add_PACKAGES(archive_name, dir = cache_root)
-  immutable_path
+  publish_cache_index(pinned, artifact, runner_binary_cache_contrib(path_plan))
 }
 
 binary_cache_artifact_path <- function(artifact, path_plan, archive_name) {
@@ -78,34 +40,6 @@ binary_cache_artifact_path <- function(artifact, path_plan, archive_name) {
     artifact$sha256,
     archive_name
   )
-}
-
-pin_binary_cache_artifact <- function(
-  source_path,
-  artifact,
-  path_plan,
-  archive_name
-) {
-  path <- binary_cache_artifact_path(artifact, path_plan, archive_name)
-  ensure_revdep_directory(dirname(path), "immutable binary storage")
-  if (!file.exists(path)) {
-    staged <- tempfile(
-      ".binary-",
-      tmpdir = dirname(path),
-      fileext = package_archive_suffix(archive_name)
-    )
-    on.exit(unlink(staged, force = TRUE), add = TRUE)
-    if (!file.copy(source_path, staged, copy.mode = FALSE, copy.date = FALSE)) {
-      stop("Unable to stage an immutable binary.", call. = FALSE)
-    }
-    validate_package_archive(staged, artifact, archive_name)
-    # Link publication is atomic and cannot overwrite a concurrently published file.
-    if (!file.link(staged, path) && !file.exists(path)) {
-      stop("Unable to publish an immutable binary.", call. = FALSE)
-    }
-  }
-  validate_package_archive(path, artifact, archive_name)
-  normalizePath(path, winslash = "/", mustWork = TRUE)
 }
 
 validate_binary_cache_artifact <- function(cache_path, artifact, path_plan) {
@@ -120,4 +54,99 @@ validate_binary_cache_artifact <- function(cache_path, artifact, path_plan) {
   }
   validate_package_archive(cache_path, artifact, basename(cache_path))
   invisible(cache_path)
+}
+
+# Only a successful local build can create a receipt. Copying an archive from
+# a provider into the runner cache confers no evidence about its build inputs.
+binary_receipt_path <- function(data_root, sha) {
+  file.path(data_root, "binary-cache", "receipts", paste0(sha, ".rds"))
+}
+
+write_binary_receipt <- function(data_root, sha, key, acquisition) {
+  source <- acquisition$artifact$sha256
+  receipt <- list(
+    binary = sha,
+    inputs = revdep_request_id(list(key, source)),
+    source = source,
+    md5 = acquisition$expected_md5
+  )
+  write_revdep_checkpoint(receipt, binary_receipt_path(data_root, sha))
+}
+
+matches_binary_receipt <- function(data_root, sha, key, md5) {
+  if (is.na(key)) {
+    return(FALSE)
+  }
+  path <- binary_receipt_path(data_root, sha)
+  if (!file.exists(path)) {
+    return(FALSE)
+  }
+  receipt <- tryCatch(
+    readRDS(path),
+    error = function(e) NULL,
+    warning = function(w) NULL
+  )
+  is.list(receipt) &&
+    identical(receipt$binary, sha) &&
+    identical(receipt$inputs, revdep_request_id(list(key, receipt$source))) &&
+    identical(receipt$md5, md5) &&
+    is.character(receipt$source) &&
+    length(receipt$source) == 1L &&
+    grepl("^[a-f0-9]{64}$", receipt$source)
+}
+
+binary_source_inputs <- function(requests, packages) {
+  rows <- match(requests$package, packages$Package)
+  requests$expected_md5 <- vapply(
+    rows,
+    function(i) source_acquisition_md5(packages[i, , drop = FALSE]),
+    character(1L)
+  )
+  requests
+}
+
+binary_build_graph <- function(sources, discovered, cohort, snapshot, lane) {
+  baseline <- revdep_plan_baseline(cohort$package, snapshot)
+  rows <- rbind(
+    sources[c("package", "version", "expected_md5")],
+    data.frame(
+      package = cohort$package,
+      version = baseline$Version,
+      expected_md5 = source_acquisition_md5(baseline)
+    )
+  )
+  edges <- installation_edges(discovered, baseline)
+  edges <- edges[
+    edges$from_package %in% rows$package & edges$dependency %in% rows$package,
+    ,
+    drop = FALSE
+  ]
+  list(
+    subject = cohort$package,
+    lane = revdep_preparation_environment(lane),
+    versions = stats::setNames(rows$version, rows$package),
+    checksums = stats::setNames(rows$expected_md5, rows$package),
+    dependencies = split(edges$dependency, edges$from_package),
+    edges = edges
+  )
+}
+
+binary_build_key <- function(graph, package, built) {
+  dependencies <- sort(
+    as.character(graph$dependencies[[package]]),
+    method = "radix"
+  )
+  hashes <- built[dependencies]
+  checksum <- graph$checksums[[package]]
+  if (is.na(checksum) || anyNA(hashes)) {
+    return(NA_character_)
+  }
+  revdep_request_id(list(
+    "binary-inputs/v1",
+    graph$lane,
+    package,
+    graph$versions[[package]],
+    checksum,
+    hashes
+  ))
 }

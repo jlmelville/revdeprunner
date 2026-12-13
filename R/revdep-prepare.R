@@ -44,6 +44,11 @@
 #' without blocking installation of their suggestors. Candidate hard dependency
 #' declarations and constraints must still match the plan.
 #'
+#' Preparation needs at least one selected target. Only one preparation
+#' or comparison may write to a given workspace at a time. Keep both
+#' storage settings stable when resuming. Set a new data root to start a
+#' separate preparation. Recreate older plans with [revdep_plan()].
+#'
 #' Successful binaries and package checkpoints survive removal of working
 #' libraries and historical logs. Readiness includes a fresh-process namespace
 #' load check in the current environment; this does not exercise every compiled
@@ -113,6 +118,23 @@ revdep_prepare <- function(
     )
   }
   storage <- revdep_runtime_storage()
+  if (verbose) {
+    tools_status <- tryCatch(
+      {
+        require_stock_adapter_tools()
+        "Pinned comparison tools available."
+      },
+      error = conditionMessage
+    )
+    revdep_progress(TRUE, "%s", tools_status)
+    if (grepl(" ", storage$runs, fixed = TRUE)) {
+      revdep_progress(
+        TRUE,
+        "Use a REVDEP_RUNNER_RUNS path without spaces for comparison: %s",
+        storage$runs
+      )
+    }
+  }
 
   request <- if (supplied_plan) {
     revdep_prepare_plan_request(plan, storage)
@@ -130,29 +152,13 @@ revdep_prepare <- function(
     )
   }
 
-  legacy_checkpoint <- file.path(
-    dirname(request$checkpoint),
-    sub(
-      "^prepare-v5-",
-      "prepare-v4-",
-      basename(request$checkpoint)
-    )
-  )
-  if (!file.exists(request$checkpoint) && file.exists(legacy_checkpoint)) {
-    stop(
-      paste(
-        "The saved preparation checkpoint uses an unsupported version.",
-        "Remove it and create a fresh preparation with `revdep_prepare()`:",
-        legacy_checkpoint
-      ),
-      call. = FALSE
-    )
-  }
-
+  lock <- lock_revdep_workspace(request$checkpoint)
+  on.exit(filelock::unlock(lock), add = TRUE)
   if (file.exists(request$checkpoint)) {
     state <- revdep_progress_phase(verbose, "Reading saved preparation", {
       value <- read_revdep_checkpoint(request$checkpoint, "preparation")
       validate_revdep_prepare_state(value, request$id)
+      validate_revdep_storage(value$context$path_plan, storage)
       value
     })
   } else {
@@ -171,10 +177,11 @@ revdep_prepare <- function(
           repos = request$repositories
         )
       )
-      revdep_progress_phase(
-        verbose,
-        "Validating discovered plan",
-        validate_public_revdep_plan(plan)
+    }
+    if (!nrow(attr(plan, "selected_targets"))) {
+      stop(
+        "No reverse dependencies selected. Check target_repos and rerun revdep_plan().",
+        call. = FALSE
       )
     }
     context <- revdep_progress_phase(
@@ -183,7 +190,7 @@ revdep_prepare <- function(
       revdep_prepare_context(plan, request, storage)
     )
     state <- list(
-      version = "revdeprunner-prepare-state/v5",
+      version = "revdeprunner-prepare-state/v6",
       request_id = request$id,
       plan = plan,
       context = context,
@@ -296,6 +303,7 @@ revdep_prepare_checkout_request <- function(
     settings = settings,
     repositories = repositories$bases,
     cache_roots = identity_cache_roots,
+    trust_external = !is.null(cache),
     environment = revdep_preparation_environment(),
     candidate_dependencies = read_candidate_dependencies(package_root)
   ))
@@ -318,9 +326,11 @@ revdep_prepare_plan_request <- function(plan, storage) {
     snapshot_id = snapshot$snapshot_id,
     selected_targets = selected,
     cache_roots = cache_roots,
+    trust_external = attr(plan, "trust_external"),
     environment = revdep_preparation_environment(),
     candidate_dependencies = attr(plan, "candidate_dependencies", exact = TRUE)
   )
+  identity$failed_indexes <- attr(plan, "failed_indexes", exact = TRUE)
   identity$target_repos <- attr(plan, "cohort", exact = TRUE)$target_repos
   id <- revdep_request_id(identity)
   list(
@@ -366,7 +376,7 @@ revdep_prepare_context <- function(plan, request, storage) {
   run_id <- paste0(
     tolower(cohort$package),
     "-",
-    substr(request$id, 1L, 16L)
+    substr(revdep_request_id(list("v6", storage$data, request$id)), 1L, 16L)
   )
   path_plan <- new_runtime_root_plan(
     request$package_root,
@@ -380,12 +390,25 @@ revdep_prepare_context <- function(plan, request, storage) {
   )
   requests <- requests[!is.na(requests$version), , drop = FALSE]
   rownames(requests) <- NULL
-  observations <- observe_cache_roots(cache_roots, requests)
+  packages <- preparation_package_rows(
+    snapshot$packages,
+    snapshot$repositories,
+    selected$package,
+    cohort$target_repos
+  )
   binary_reuse <- reuse_cached_binaries(
     requests,
-    observations,
+    observe_cache_roots(cache_roots, requests),
     lane,
-    path_plan
+    path_plan,
+    binary_build_graph(
+      binary_source_inputs(requests, packages),
+      universe,
+      cohort,
+      snapshot,
+      lane
+    ),
+    attr(plan, "trust_external")
   )
   source_plan <- new_source_acquisition_plan(
     universe,

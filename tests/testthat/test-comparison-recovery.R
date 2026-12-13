@@ -54,6 +54,15 @@ test_that("real timeouts and interruptions resume complete changed and unchanged
     "unfinished-witness"
   )
   expect_true(file.exists(unfinished))
+  expect_error(
+    revdep_check(prepared, retry_targets = "BuildPkg"),
+    "Another invocation"
+  )
+  expect_error(
+    revdep_prepare(local$fixture$paths[[1L]], repos = local$bases),
+    "Another invocation"
+  )
+  expect_true(file.exists(unfinished))
   process$kill_tree()
   process$wait(timeout = 10000)
   unlink(initializing)

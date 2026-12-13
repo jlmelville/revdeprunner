@@ -366,13 +366,14 @@ test_that("another target's hard requirement does not block a Suggests edge", {
   )
 
   expect_identical(missing$target, "DirectB")
+  blockers <- revdeprunner:::preparation_blocker_index(universe)
   expect_true(is.na(revdeprunner:::preparation_gate_blocker(
     "DirectA",
     results,
-    universe
+    blockers
   )))
   expect_identical(
-    revdeprunner:::preparation_gate_blocker("DirectB", results, universe),
+    revdeprunner:::preparation_gate_blocker("DirectB", results, blockers),
     "MissingSuggest"
   )
 })

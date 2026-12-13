@@ -7,7 +7,21 @@ revdep_prepare_checkpoint <- function(data_root, request_id) {
     file.path(data_root, "checkpoints"),
     "checkpoint directory"
   )
-  file.path(directory, paste0("prepare-v5-", request_id, ".rds"))
+  file.path(directory, paste0("prepare-v6-", request_id, ".rds"))
+}
+
+lock_revdep_workspace <- function(checkpoint) {
+  # The checkpoint itself is replaced by rename. Keep the lock inode stable.
+  path <- paste0(checkpoint, ".lock")
+  lock <- filelock::lock(path, timeout = 0)
+  if (is.null(lock)) {
+    stop(
+      "Another invocation is using this workspace. Wait and retry: ",
+      checkpoint,
+      call. = FALSE
+    )
+  }
+  lock
 }
 
 write_revdep_checkpoint <- function(value, path) {
@@ -17,7 +31,7 @@ write_revdep_checkpoint <- function(value, path) {
     tmpdir = directory
   )
   on.exit(unlink(temporary, force = TRUE), add = TRUE)
-  # Checkpoint after each changed package, using less CPU for gzip compression.
+  # Low compression cost matters for per-package checkpoints.
   connection <- gzfile(temporary, "wb", compression = 1L)
   tryCatch(
     saveRDS(value, connection, version = 3L),
@@ -59,7 +73,7 @@ validate_revdep_prepare_state <- function(state, request_id) {
   if (
     is.list(state) &&
       !is.null(state$version) &&
-      !identical(state$version, "revdeprunner-prepare-state/v5")
+      !identical(state$version, "revdeprunner-prepare-state/v6")
   ) {
     stop(
       paste(
@@ -81,7 +95,7 @@ validate_revdep_prepare_state <- function(state, request_id) {
   if (
     !is.list(state) ||
       !identical(names(state), fields) ||
-      !identical(state$version, "revdeprunner-prepare-state/v5") ||
+      !identical(state$version, "revdeprunner-prepare-state/v6") ||
       !identical(state$request_id, request_id) ||
       !inherits(state$plan, "revdep_plan") ||
       !is.list(state$context) ||
@@ -114,7 +128,7 @@ validate_revdep_prepare_state <- function(state, request_id) {
   invisible(state)
 }
 
-revdep_prepared_state <- function(prepared) {
+revdep_prepared_checkpoint <- function(prepared) {
   checkpoint <- attr(prepared, "checkpoint", exact = TRUE)
   request_id <- attr(prepared, "request_id", exact = TRUE)
   if (
@@ -136,6 +150,14 @@ revdep_prepared_state <- function(prepared) {
   ) {
     stop("`prepared` is not a valid preparation object.", call. = FALSE)
   }
+  checkpoint
+}
+
+revdep_prepared_state <- function(
+  prepared,
+  checkpoint = revdep_prepared_checkpoint(prepared)
+) {
+  request_id <- attr(prepared, "request_id", exact = TRUE)
   state <- read_revdep_checkpoint(checkpoint, "preparation")
   validate_revdep_prepare_state(state, request_id)
   if (!identical(prepared$plan, state$plan)) {

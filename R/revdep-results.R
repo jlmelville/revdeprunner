@@ -168,6 +168,13 @@ print.revdep_result <- function(x, ...) {
     summary$incomplete,
     summary$not_checked
   ))
+  if (isTRUE(summary$shared_errors > 0L)) {
+    cat(sprintf(
+      "Pairs with ERROR on both sides: %d. Added test failure locations: %d. Review test_failures.\n",
+      summary$shared_errors,
+      summary$added_test_failures
+    ))
+  }
   if (NROW(x$test_failures) > 0L) {
     cat("Changed test failure locations (see test_failures for both logs):\n")
     print(
@@ -205,6 +212,7 @@ new_revdep_prepared <- function(state, checkpoint) {
     package = state$plan$summary$package,
     development_version = state$plan$summary$development_version,
     baseline_version = state$plan$summary$baseline_version,
+    baseline_repository = state$plan$summary$baseline_repository,
     snapshot_id = state$plan$summary$snapshot_id,
     state = if (nrow(problems) == 0L) "ready" else "preparation-incomplete",
     selected_targets = state$plan$summary$selected_targets,
@@ -296,6 +304,7 @@ new_revdep_result <- function(
     package = state$plan$summary$package,
     development_version = check_state$candidate$version,
     baseline_version = state$plan$summary$baseline_version,
+    baseline_repository = state$plan$summary$baseline_repository,
     snapshot_id = state$plan$summary$snapshot_id,
     state = result$state,
     selected_targets = nrow(result$results),
@@ -303,6 +312,12 @@ new_revdep_result <- function(
     changed = sum(outcomes == "changed"),
     incomplete = sum(outcomes == "incomplete"),
     not_checked = sum(outcomes == "not_checked"),
+    shared_errors = sum(
+      result$results$old_status == "ERROR" &
+        result$results$new_status == "ERROR",
+      na.rm = TRUE
+    ),
+    added_test_failures = sum(result$test_failures$change == "added"),
     elapsed_seconds = check_state$elapsed_seconds,
     stringsAsFactors = FALSE
   )
@@ -325,6 +340,8 @@ new_revdep_result <- function(
       plan = state$plan,
       evidence = list(
         checkpoint = checkpoint,
+        run_root = runtime_role_path(state$context$path_plan, "run"),
+        candidate_id = revdep_request_id(check_state$candidate),
         logs = result$logs,
         original_checkpoint = check_state$original_checkpoint,
         previous_checkpoint = check_state$previous_checkpoint,

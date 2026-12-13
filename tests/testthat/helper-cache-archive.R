@@ -176,3 +176,26 @@ snapshot_test_cache <- function(cache_root) {
     stringsAsFactors = FALSE
   )
 }
+
+# These provider tests supply trusted external files and no managed build records.
+reuse_external_binaries <- function(requests, observations, lane, path_plan) {
+  graph <- list(
+    subject = NULL,
+    lane = revdeprunner:::revdep_preparation_environment(lane),
+    dependencies = list(),
+    versions = stats::setNames(requests$version, requests$package),
+    checksums = stats::setNames(
+      rep(NA_character_, nrow(requests)),
+      requests$package
+    ),
+    edges = revdeprunner:::empty_dependency_edges()
+  )
+  revdeprunner:::reuse_cached_binaries(
+    requests,
+    observations,
+    lane,
+    path_plan,
+    graph,
+    trust_external = TRUE
+  )
+}

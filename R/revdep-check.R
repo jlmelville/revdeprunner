@@ -1,6 +1,6 @@
 #' Run reverse-dependency comparisons
 #'
-#' Verify a completed preparation and compare the frozen CRAN baseline with the
+#' Verify a completed preparation and compare the frozen repository baseline with the
 #' current development checkout using the package's guarded stock
 #' `revdepcheck` adapter.
 #'
@@ -35,7 +35,11 @@
 #'   `test_failures` lists added or removed locations and both failure logs.
 #'   Stock determines the comparison outcome. `timings` records observed
 #'   seconds and available stock library inventory paths per target and side.
-#'   Older checkpoints may lack this evidence.
+#'   `summary$shared_errors` counts pairs with ERROR on both sides and
+#'   `summary$added_test_failures` counts added test failure locations.
+#'   Review these even on success. A location can change when a test moves.
+#'   `evidence$candidate_id` identifies the compared checkout. Resolve
+#'   relative paths in `evidence$logs` against `evidence$run_root`.
 #'   `summary$elapsed_seconds` measures the stock comparison adapter, excluding
 #'   stock initialization.
 #'   `changes` is a data frame with `package`, `severity` (`error`, `warning`,
@@ -44,6 +48,14 @@
 #'   `unchanged` when it has no new problems, so it may still have removed problems.
 #'
 #' @details
+#' A successful comparison means stock found no new problems in the
+#' requested pairs. Existing errors may remain. A named retry requires a
+#' complete preparation. It restores missing packages, checks namespace
+#' loading and stages archives only for the requested targets, their
+#' dependencies and the requirements of both versions of the subject.
+#' Comparison can still fetch sources for cached binaries.
+#' Use `verbose = TRUE` to see these downloads.
+#'
 #' Ordinary retries retain complete pairs and retry unfinished pairs. Keep the
 #' run directory to resume an unfinished comparison. Completed results can be
 #' reused without the old comparison workspace or logs. Binary admission checks
@@ -97,8 +109,12 @@ revdep_check <- function(
   if (!is.null(prior_timings)) {
     validate_prior_check_timings(prior_timings)
   }
+  checkpoint <- revdep_prepared_checkpoint(prepared)
+  lock <- lock_revdep_workspace(checkpoint)
+  on.exit(filelock::unlock(lock), add = TRUE)
   revdep_progress_phase(verbose, "Validating saved preparation", {
-    state <- revdep_prepared_state(prepared)
+    state <- revdep_prepared_state(prepared, checkpoint)
+    validate_revdep_storage(state$context$path_plan, revdep_runtime_storage())
     if (
       is.null(state$gate) ||
         !is.null(state$problem) ||
@@ -137,20 +153,31 @@ revdep_check <- function(
     exclusions <- setdiff(selected, retry_targets)
   }
   require_stock_adapter_tools()
+  scope <- stock_comparison_scope(
+    state$gate$report,
+    state$context,
+    setdiff(selected, exclusions)
+  )
 
   revdep_progress_phase(
     verbose,
     sprintf(
       "Validating prepared packages in the current environment (%d to check)",
-      nrow(state$gate$report$results)
+      length(scope$required)
     ),
     {
-      state <- restore_prepared_library(state, process_timeout_seconds, verbose)
+      restore_prepared_library(
+        state,
+        scope$required,
+        process_timeout_seconds,
+        verbose
+      )
       admitted <- check_preparation_loadability(
         state$gate,
         state$context,
         process_timeout_seconds,
-        verbose = verbose
+        verbose = verbose,
+        required = scope$required
       )
       if (any(admitted$report$results$outcome != "prepared")) {
         problems <- revdep_report_problems(admitted$report, state$context)
@@ -167,7 +194,6 @@ revdep_check <- function(
     }
   )
 
-  checkpoint <- attr(prepared, "checkpoint", exact = TRUE)
   candidate <- checkout_identity(
     state$context$path_plan$package_root,
     state$context$cohort$package
@@ -282,6 +308,22 @@ revdep_check <- function(
       check_checkpoint
     )
   }
+  if (!is.null(check_state$previous_checkpoint)) {
+    on.exit(
+      {
+        if (
+          is.null(check_state$result) ||
+            identical(check_state$result$state, "comparison-incomplete")
+        ) {
+          message(
+            "Comparison unfinished. Previous attempt retained at ",
+            check_state$previous_checkpoint
+          )
+        }
+      },
+      add = TRUE
+    )
+  }
   if (repeat_checks || retry_installation) {
     check_state[c("workspace", "initialization", "result")] <- list(
       NULL,
@@ -312,7 +354,10 @@ revdep_check <- function(
         state$context,
         state$baseline$path,
         exclude_targets = exclusions,
-        workspace = check_state$workspace
+        workspace = check_state$workspace,
+        expected_candidate = candidate,
+        scope = scope,
+        verbose = verbose
       )
       write_revdep_checkpoint(check_state, check_checkpoint)
     })

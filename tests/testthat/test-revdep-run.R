@@ -137,11 +137,11 @@ test_that("public preparation and checks compose the local proven engine", {
   expect_false("OptionalPkg" %in% prepared$evidence$report$requirements$package)
   expect_false("OptionalPkg" %in% prepared$evidence$report$results$package)
   expect_true(file.exists(prepared$evidence$baseline$path))
-  expect_match(basename(prepared$evidence$checkpoint), "^prepare-v5-")
+  expect_match(basename(prepared$evidence$checkpoint), "^prepare-v6-")
   preparation_state <- readRDS(prepared$evidence$checkpoint)
   expect_identical(
     preparation_state$version,
-    "revdeprunner-prepare-state/v5"
+    "revdeprunner-prepare-state/v6"
   )
   expect_identical(
     preparation_state$context$r_executable,
@@ -521,13 +521,13 @@ test_that("execution controls reject invalid values before reading preparation",
   )
 })
 
-test_that("public preparation rejects legacy checkpoints without replacing them", {
+test_that("public preparation leaves legacy files alone and rejects incompatible state", {
   skip_if_not(unname(Sys.info()[["sysname"]]) %in% c("Linux", "Darwin"))
   local <- make_revdep_run_fixture()
   on.exit(unlink(local$fixture$root, recursive = TRUE), add = TRUE)
   # Keep the version marker in a parent directory too: migration applies only
   # to the checkpoint basename.
-  runtime <- file.path(local$fixture$root, "legacy-parent-prepare-v5-runtime")
+  runtime <- file.path(local$fixture$root, "legacy-parent-prepare-v6-runtime")
   withr::local_envvar(c(
     REVDEP_RUNNER_DATA = file.path(runtime, "data"),
     REVDEP_RUNNER_RUNS = file.path(runtime, "runs")
@@ -554,15 +554,12 @@ test_that("public preparation rejects legacy checkpoints without replacing them"
 
   legacy <- file.path(
     dirname(checkpoint),
-    sub("^prepare-v5-", "prepare-v4-", basename(checkpoint))
+    sub("^prepare-v6-", "prepare-v5-", basename(checkpoint))
   )
   expect_true(file.rename(checkpoint, legacy))
-  expect_error(
-    revdep_prepare(plan),
-    "Remove it and create a fresh preparation",
-    fixed = TRUE
-  )
-  expect_false(file.exists(checkpoint))
+  refreshed <- revdep_prepare(plan)
+  expect_identical(refreshed$summary$state, "ready")
+  expect_true(file.exists(checkpoint))
   expect_identical(readRDS(legacy), legacy_state)
 
   unlink(legacy)

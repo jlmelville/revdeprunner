@@ -45,7 +45,6 @@ new_repository_snapshot <- function(
     ),
     class = "revdeprunner_repository_snapshot"
   )
-  validate_repository_snapshot(snapshot)
   snapshot
 }
 
@@ -144,7 +143,6 @@ new_reverse_dependency_cohort <- function(
     class = "revdeprunner_reverse_dependency_cohort"
   )
   cohort$target_repos <- target_repos
-  validate_reverse_dependency_cohort(cohort, snapshot)
   cohort
 }
 

@@ -33,8 +33,12 @@ sample for the same package and repository snapshot.}
 \item{cache}{Cache directories to inspect for compatible binaries and source
 archives matching the frozen repository checksum. \code{NULL}
 uses the ordinary \code{crancache} directory and the current runner-managed
-binary and source caches when they exist. An explicit value replaces
-default discovery. Use \code{character()} to skip provider directories.}
+binary and source caches when they exist. Automatic binary reuse needs
+a local build record matching the frozen source checksum, the build
+environment and the hard dependencies used for installation. Explicit
+paths replace default discovery and trust compatible external binaries
+even without such records. Binaries in the runner's data directory
+always need a matching record. Use \code{character()} to skip provider directories.}
 
 \item{repos}{Named source repository base URLs. \code{NULL} combines the
 configured repositories with the standard Bioconductor repositories. An
@@ -97,6 +101,11 @@ block preparation, matching stock checks with forced Suggests disabled.
 Available suggestions are prepared; failures remain checking prerequisites
 without blocking installation of their suggestors. Candidate hard dependency
 declarations and constraints must still match the plan.
+
+Preparation needs at least one selected target. Only one preparation
+or comparison may write to a given workspace at a time. Keep both
+storage settings stable when resuming. Set a new data root to start a
+separate preparation. Recreate older plans with \code{\link[=revdep_plan]{revdep_plan()}}.
 
 Successful binaries and package checkpoints survive removal of working
 libraries and historical logs. Readiness includes a fresh-process namespace

@@ -15,17 +15,21 @@ recover_stock_initialization_workspace <- function(workspace, path_plan) {
   invisible(NULL)
 }
 
-stock_subject_hard_dependencies <- function(report, context, checkout) {
+stock_comparison_scope <- function(report, context, targets) {
+  subject <- stock_subject_hard_dependencies(report, context)
+  requirements <- report$requirements
+  required <- unique(c(
+    requirements$package[requirements$target %in% targets],
+    subject$package
+  ))
+  list(required = required, subject = subject)
+}
+
+stock_subject_hard_dependencies <- function(report, context) {
   fields <- stock_runner_recursive_fields()
-  candidate <- read.dcf(
-    file.path(checkout, "DESCRIPTION"),
-    fields = fields
-  )
   baseline <- revdep_plan_baseline(context$cohort$package, context$snapshot)
   roots <- unique(c(
-    unlist(lapply(fields, function(field) {
-      parse_stock_dependency_field(candidate[[1L, field]], field)
-    })),
+    context$universe$candidate_dependencies$dependency,
     unlist(lapply(fields, function(field) {
       parse_stock_dependency_field(baseline[[field]][[1L]], field)
     }))
@@ -98,12 +102,7 @@ stock_subject_library_paths <- function(paths) {
   )
 }
 
-seed_stock_subject_libraries <- function(report, context, paths) {
-  dependencies <- stock_subject_hard_dependencies(
-    report,
-    context,
-    paths$checkout
-  )
+seed_stock_subject_libraries <- function(dependencies, context, paths) {
   build_library <- file.path(
     runtime_role_path(context$path_plan, "run"),
     "build-library"
@@ -146,11 +145,7 @@ seed_stock_subject_libraries <- function(report, context, paths) {
 }
 
 validate_stock_subject_libraries <- function(report, context, paths) {
-  dependencies <- stock_subject_hard_dependencies(
-    report,
-    context,
-    paths$checkout
-  )
+  dependencies <- stock_subject_hard_dependencies(report, context)
   libraries <- stock_subject_library_paths(paths)
   if (any(!dir.exists(libraries))) {
     stop("Stock subject dependency libraries are unavailable.", call. = FALSE)
@@ -226,27 +221,25 @@ create_stock_adapter_paths <- function(
 
 stock_adapter_copy_checkout <- function(source, destination) {
   source <- normalize_runtime_anchor(source, "package_root")
-  excluded <- c(".git", ".Rproj.user", "revdep")
-  entries <- list.files(
-    source,
-    all.files = TRUE,
-    full.names = TRUE,
-    no.. = TRUE
-  )
-  entries <- entries[!basename(entries) %in% excluded]
-  if (length(entries) == 0L) {
-    stop("Package checkout has no copyable content.", call. = FALSE)
+  copy_directory <- function(from, to, top = FALSE) {
+    entries <- checkout_entries(from, top)
+    directories <- dir.exists(entries)
+    for (entry in entries[directories]) {
+      path <- file.path(to, basename(entry))
+      if (!dir.create(path)) {
+        stop("Unable to create a checkout directory.", call. = FALSE)
+      }
+      copy_directory(entry, path)
+    }
+    files <- entries[!directories]
+    if (
+      length(files) &&
+        !all(file.copy(files, to, copy.mode = TRUE, copy.date = TRUE))
+    ) {
+      stop("Unable to copy the package checkout into run state.", call. = FALSE)
+    }
   }
-  copied <- file.copy(
-    entries,
-    destination,
-    recursive = TRUE,
-    copy.mode = TRUE,
-    copy.date = TRUE
-  )
-  if (!all(copied)) {
-    stop("Unable to copy the package checkout into run state.", call. = FALSE)
-  }
+  copy_directory(source, destination, TRUE)
   invisible(destination)
 }
 

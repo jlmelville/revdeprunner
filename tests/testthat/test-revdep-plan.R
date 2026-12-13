@@ -291,6 +291,7 @@ test_that("one public planning call substitutes all four package checkouts", {
         "Reverse-dependency plan for mize 1.0.0.9000 ",
         "(repository baseline 1.0.0)"
       ),
+      "Baseline repository: CRAN",
       "Target repositories: CRAN",
       "Targets: 1 selected (1 direct; 1 recursive-only candidates)",
       "Preparation: 2 requirements; 0 reusable; 2 source builds (0 native)",
@@ -518,7 +519,7 @@ test_that("the package checkout is the only required argument", {
   expect_identical(plan$summary$cache_roots, 0L)
 })
 
-test_that("default planning reuses the runner binary cache", {
+test_that("automatic reuse rejects a runner binary without build evidence", {
   database <- revdep_plan_fixture_database()
   local_revdep_plan_queries(database)
   root <- revdep_plan_fixture_checkout("rnndescent")
@@ -572,14 +573,14 @@ test_that("default planning reuses the runner binary cache", {
   )
 
   pure <- plan$requirements$package == "pureDep"
-  expect_identical(plan$requirements$action[pure], "reuse")
+  expect_identical(plan$requirements$action[pure], "download-build")
   expect_identical(
     plan$workload$source_builds[
       plan$workload$root == "pureDep" & plan$workload$target == "uwot"
     ],
-    0L
+    1L
   )
-  expect_identical(plan$requirements$cache_source[pure], contribution)
+  expect_true(is.na(plan$requirements$cache_source[pure]))
   expect_identical(plan$summary$cache_roots, 1L)
   expect_identical(disabled$summary$cache_roots, 0L)
   expect_true(all(disabled$requirements$action == "download-build"))
@@ -1025,4 +1026,224 @@ test_that("plans with no selected targets have a typed empty workload", {
     capture.output(print(plan)),
     fixed = TRUE
   )))
+})
+
+test_that("a missing primary index permits R's fallback and restores warnings", {
+  root <- revdep_plan_fixture_checkout("mize")
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  # A unique URL keeps R's per-session index cache out of the test.
+  repo <- paste0("https://example.invalid/", basename(root))
+  calls <- character()
+  local_mocked_bindings(
+    download.file = function(url, destfile, ...) {
+      calls <<- c(calls, basename(url))
+      if (!endsWith(url, "/fallback/src/contrib/PACKAGES.gz")) {
+        warning("unavailable format")
+        stop("missing index")
+      }
+      writeLines(c("Package: mize", "Version: 1.0"), destfile)
+      0L
+    },
+    .package = "utils"
+  )
+  withr::local_options(warn = 1L)
+  plan <- function(path) {
+    revdep_plan(root, cache = character(), repos = c(Alt = paste0(repo, path)))
+  }
+  expect_no_warning(result <- plan("/fallback"))
+  expect_identical(result$summary$baseline_version, "1.0")
+  expect_identical(calls, c("PACKAGES.rds", "PACKAGES.gz"))
+  expect_identical(getOption("warn"), 1L)
+  expect_error(plan("/missing"), "Target index unavailable for Alt")
+  expect_identical(getOption("warn"), 1L)
+})
+
+test_that("an unavailable dependency index stays visible across saved plans", {
+  root <- withr::local_tempdir()
+  candidate <- file.path(root, "pkg")
+  dir.create(candidate)
+  write_revdep_run_candidate(candidate)
+  withr::local_envvar(c(
+    REVDEP_RUNNER_DATA = file.path(root, "data"),
+    REVDEP_RUNNER_RUNS = file.path(root, "runs")
+  ))
+  repos <- c(
+    CRAN = paste0("file://", root, "/primary"),
+    Alt = paste0("file://", root, "/secondary")
+  )
+  primary <- file.path(root, "primary", "src", "contrib")
+  secondary <- file.path(root, "secondary", "src", "contrib")
+  dir.create(primary, recursive = TRUE)
+  dir.create(secondary, recursive = TRUE)
+  writeLines(
+    c(
+      "Package: SubjectPkg",
+      "Version: 0.1",
+      "",
+      "Package: TestTarget",
+      "Version: 1.0",
+      "Imports: SubjectPkg"
+    ),
+    file.path(primary, "PACKAGES")
+  )
+  file.create(file.path(secondary, "PACKAGES"))
+  plan <- function() revdep_plan(candidate, repos = repos, cache = character())
+  complete <- plan()
+  unlink(file.path(secondary, "PACKAGES"))
+  expect_warning(partial <- plan(), "Dependency indexes unavailable: Alt")
+  expect_identical(complete$targets, partial$targets)
+  local_mocked_bindings(
+    acquire_revdep_baseline = function(...) stop("before installation"),
+    .package = "revdeprunner"
+  )
+  expect_error(revdep_prepare(complete), "before installation")
+  expect_error(revdep_prepare(partial), "before installation")
+  paths <- list.files(
+    file.path(root, "data", "checkpoints"),
+    pattern = "[.]rds$",
+    full.names = TRUE
+  )
+  expect_setequal(
+    vapply(
+      paths,
+      function(path) readRDS(path)$plan$summary$failed_indexes,
+      character(1L)
+    ),
+    c("", "Alt")
+  )
+  partial$summary$failed_indexes <- ""
+  expect_error(revdep_prepare(partial), "not a valid")
+})
+
+test_that("missing target indexes stop both routes, while empty indexes are valid", {
+  root <- revdep_plan_fixture_checkout("mize")
+  runtime <- withr::local_tempdir()
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  withr::local_envvar(c(
+    REVDEP_RUNNER_DATA = file.path(runtime, "data"),
+    REVDEP_RUNNER_RUNS = file.path(runtime, "runs")
+  ))
+  repos <- c(
+    CRAN = paste0("file://", runtime, "/cran"),
+    Alt = paste0("file://", runtime, "/alt")
+  )
+  contrib <- file.path(runtime, c("cran", "alt"), "src", "contrib")
+  dir.create(contrib[1], recursive = TRUE)
+  writeLines(
+    c("Package: mize", "Version: 1.0"),
+    file.path(contrib[1], "PACKAGES")
+  )
+  local_mocked_bindings(
+    revdep_plan_cran_database = function() stop("unexpected enrichment"),
+    .package = "revdeprunner"
+  )
+  for (operation in list(revdep_plan, revdep_prepare)) {
+    expect_error(
+      operation(
+        root,
+        cache = character(),
+        repos = repos,
+        target_repos = names(repos)
+      ),
+      "Alt.*file://.*revdep_plan"
+    )
+  }
+  expect_warning(
+    partial <- revdep_plan(root, repos = repos, cache = character()),
+    "Dependency.*Alt"
+  )
+  expect_identical(partial$summary$failed_indexes, "Alt")
+  dir.create(contrib[2], recursive = TRUE)
+  file.create(file.path(contrib[2], "PACKAGES"))
+  plan <- revdep_plan(
+    root,
+    repos = repos,
+    target_repos = names(repos),
+    cache = character()
+  )
+  expect_equal(nrow(plan$targets), 0)
+  expect_error(revdep_prepare(plan), "No reverse dependencies")
+  expect_error(
+    revdep_prepare(root, repos = repos, cache = character()),
+    "No reverse dependencies"
+  )
+  expect_length(list.files(runtime, pattern = "[.]rds$", recursive = TRUE), 0L)
+})
+
+test_that("the dependency graph follows the selected release in either repository order", {
+  root <- revdep_plan_fixture_checkout("RcppHNSW")
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  db <- revdep_plan_fixture_bioc_database()
+  db$Imports[db$Package == "RcppHNSW"] <- ifelse(
+    db$Version[db$Package == "RcppHNSW"] == "1.0.0",
+    "mizeDeep",
+    "deepOnly"
+  )
+  local_revdep_plan_queries(db)
+  repos <- revdep_plan_fixture_bioc_repos()
+  for (order in list(repos, rev(repos))) {
+    plan <- revdep_plan(root, repos = order, cache = character())
+    expect_identical(plan$summary$baseline_repository, "CRAN")
+    expect_true("mizeDeep" %in% plan$requirements$package)
+    expect_false("deepOnly" %in% plan$requirements$package)
+  }
+})
+
+test_that("candidate constraints use R package version equality", {
+  root <- revdep_plan_fixture_checkout("mize")
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  local_revdep_plan_queries()
+  for (op in c(">=", "<=", "==", "!=", ">", "<")) {
+    writeLines(
+      c(
+        "Package: mize",
+        "Version: 2.0",
+        paste0("Imports: pureDep (", op, " 1.0)")
+      ),
+      file.path(root, "DESCRIPTION")
+    )
+    plan <- function() {
+      revdep_plan(
+        root,
+        repos = revdep_plan_fixture_repos(),
+        cache = character()
+      )
+    }
+    if (op %in% c(">=", "<=", "==")) {
+      expect_s3_class(plan(), "revdep_plan")
+    } else {
+      expect_error(plan(), "pureDep requires", fixed = TRUE)
+    }
+  }
+})
+
+test_that("visible frozen inputs cannot diverge from the supplied plan", {
+  root <- revdep_plan_fixture_checkout("mize")
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  local_revdep_plan_queries()
+  local_mocked_bindings(
+    revdep_runtime_storage = function() stop("storage reached"),
+    .package = "revdeprunner"
+  )
+  plan <- revdep_plan(
+    root,
+    repos = revdep_plan_fixture_repos(),
+    cache = character()
+  )
+  old <- plan
+  attr(old, "trust_external") <- NULL
+  expect_error(revdep_prepare(old), "Recreate it with revdep_plan")
+  for (table in c("targets", "summary", "requirements")) {
+    fields <- switch(
+      table,
+      targets = c("role", "version", "repository"),
+      summary = c("baseline_version", "baseline_repository"),
+      requirements = c("package", "version")
+    )
+    for (field in fields) {
+      changed <- plan
+      changed[[table]][[field]][1] <- "changed"
+      expect_error(revdep_prepare(changed), "not a valid")
+    }
+  }
 })

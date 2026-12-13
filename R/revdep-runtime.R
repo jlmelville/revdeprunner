@@ -48,6 +48,24 @@ revdep_runtime_storage <- function() {
   )
 }
 
+validate_revdep_storage <- function(paths, storage) {
+  for (root in c("data", "runs")) {
+    saved <- paths[[paste0(root, "_root")]]
+    if (!identical(saved, storage[[root]])) {
+      stop(
+        sprintf(
+          "Saved %s root is %s, currently %s. Restore REVDEP_RUNNER_%s or prepare with a fresh data root.",
+          root,
+          saved,
+          storage[[root]],
+          toupper(root)
+        ),
+        call. = FALSE
+      )
+    }
+  }
+}
+
 revdep_base_packages <- function() {
   rownames(utils::installed.packages(priority = "base"))
 }

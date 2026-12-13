@@ -136,7 +136,7 @@ reuse_fixture_binaries <- function(fixture, requests, observations = NULL) {
   if (is.null(observations)) {
     observations <- fixture$observations
   }
-  revdeprunner:::reuse_cached_binaries(
+  reuse_external_binaries(
     requests,
     observations,
     fixture$lane,
@@ -154,12 +154,12 @@ test_that("cache selection is exact, prioritized, and deterministic", {
     c("duplicate", "1.0.0")
   )
 
-  selections <- revdeprunner:::select_cached_binaries(
+  selections <- reuse_external_binaries(
     requests,
     fixture$observations,
     fixture$lane,
     fixture$path_plan
-  )
+  )$selections
 
   expect_identical(names(selections), sort(requests$package, method = "radix"))
   expect_identical(selections$alpha$status, "selected")
@@ -174,12 +174,12 @@ test_that("cache selection is exact, prioritized, and deterministic", {
     rev(fixture$paths[4:5]),
     requests
   )
-  selected <- revdeprunner:::select_cached_binaries(
+  selected <- reuse_external_binaries(
     requests,
     reversed,
     fixture$lane,
     fixture$path_plan
-  )
+  )$selections
   expect_identical(selected$alpha$source_path, fixture$alpha_second)
 })
 

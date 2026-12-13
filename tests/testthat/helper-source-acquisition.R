@@ -148,7 +148,7 @@ make_source_acquisition_fixture <- function(
   }
   rownames(requests) <- NULL
   observations <- revdeprunner:::observe_cache_roots(paths[[4L]], requests)
-  binary_reuse <- revdeprunner:::reuse_cached_binaries(
+  binary_reuse <- reuse_external_binaries(
     requests,
     observations,
     lane,

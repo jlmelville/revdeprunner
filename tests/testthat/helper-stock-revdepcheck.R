@@ -31,6 +31,16 @@ make_stock_repository_fixture <- function() {
     "run-20260829-wp3f",
     c(fixture$paths[[4L]], source_cache)
   )
+  write_stock_candidate(fixture$path_plan$package_root)
+  fixture$download_contracts$universe <- revdeprunner:::new_dependency_universe(
+    fixture$download_contracts$cohort,
+    fixture$download_contracts$snapshot,
+    "direct",
+    fixture$download_contracts$universe$base_packages,
+    candidate_dependencies = revdeprunner:::read_candidate_dependencies(
+      fixture$path_plan$package_root
+    )
+  )
   requests <- revdeprunner:::preparation_required_packages(
     revdeprunner:::derive_preparation_requirements(
       fixture$download_contracts$universe
@@ -41,7 +51,7 @@ make_stock_repository_fixture <- function() {
     c(fixture$paths[[4L]], source_cache),
     requests
   )
-  fixture$binary_reuse <- revdeprunner:::reuse_cached_binaries(
+  fixture$binary_reuse <- reuse_external_binaries(
     requests,
     initial_observations,
     fixture$lane,
@@ -115,7 +125,7 @@ make_stock_repository_fixture <- function() {
     c(fixture$paths[[4L]], source_cache),
     requests
   )
-  fixture$binary_reuse <- revdeprunner:::reuse_cached_binaries(
+  fixture$binary_reuse <- reuse_external_binaries(
     requests,
     observations,
     fixture$lane,
@@ -140,7 +150,6 @@ make_stock_repository_fixture <- function() {
       )
     )
   )
-  write_stock_candidate(context$path_plan$package_root)
   fixture$baseline <- fixture$source_archives$SubjectPkg
   fixture$stock_cached_hit_source <- cache_source
   fixture

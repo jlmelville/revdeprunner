@@ -1,7 +1,7 @@
 # These private tests protect the pinned stock-runner bridge, its resumable
 # pre-worker boundary, and its decision-relevant run evidence.
 
-test_that("stock source reuse survives only in checkpointed observations", {
+test_that("stock external source lookup uses checkpointed observations", {
   root <- tempfile("checkpointed-source-observation-")
   paths <- file.path(root, c("package", "data", "runs", "source-cache"))
   dir.create(root)
@@ -176,7 +176,7 @@ test_that("stock revdepcheck consumes exact prepared artifacts", {
     },
     .package = "revdeprunner"
   )
-  expect_identical(source_downloads, "FilePkg_3.0.tar.gz")
+  expect_length(source_downloads, 0L)
   checkpoint <- file.path(fixture$root, "stock-initialization.rds")
   saveRDS(initialization, checkpoint)
   initialization <- readRDS(checkpoint)
@@ -227,8 +227,7 @@ test_that("stock revdepcheck consumes exact prepared artifacts", {
   expect_identical(
     revdeprunner:::stock_subject_hard_dependencies(
       initialization$preparation_report,
-      context,
-      initialization$paths$checkout
+      context
     ),
     data.frame(
       package = "HitPkg",
@@ -248,11 +247,11 @@ test_that("stock revdepcheck consumes exact prepared artifacts", {
   )))
   expect_identical(
     initialization$source_manifest$package,
-    c("BuildPkg", "FilePkg", "HitPkg", "SubjectPkg")
+    c("BuildPkg", "HitPkg", "SubjectPkg")
   )
   expect_identical(
     initialization$binary_manifest$package,
-    c("BuildPkg", "FilePkg", "HitPkg")
+    c("BuildPkg", "HitPkg")
   )
   expect_identical(
     initialization$binary_manifest$version[[1L]],
@@ -420,6 +419,13 @@ test_that("stock revdepcheck consumes exact prepared artifacts", {
     cached_hit_source,
     overwrite = TRUE
   ))
+  # Only a missing durable copy should force this download.
+  pinned <- revdeprunner:::source_acquisition_cache_path(
+    context$path_plan,
+    hit_source
+  )
+  expect_true(file.exists(pinned))
+  unlink(pinned)
   expect_error(
     testthat::with_mocked_bindings(
       revdeprunner:::stock_acquire_source_for_binary(
@@ -595,8 +601,7 @@ test_that("stock preconditions fail before worker state is accepted", {
   expect_error(
     revdeprunner:::stock_subject_hard_dependencies(
       unprepared_subject,
-      context,
-      context$path_plan$package_root
+      context
     ),
     "subject hard dependency must be exactly prepared",
     fixed = TRUE

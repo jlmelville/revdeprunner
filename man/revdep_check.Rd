@@ -53,7 +53,11 @@ When both sides have an ERROR and recognizable testthat failures,
 \code{test_failures} lists added or removed locations and both failure logs.
 Stock determines the comparison outcome. \code{timings} records observed
 seconds and available stock library inventory paths per target and side.
-Older checkpoints may lack this evidence.
+\code{summary$shared_errors} counts pairs with ERROR on both sides and
+\code{summary$added_test_failures} counts added test failure locations.
+Review these even on success. A location can change when a test moves.
+\code{evidence$candidate_id} identifies the compared checkout. Resolve
+relative paths in \code{evidence$logs} against \code{evidence$run_root}.
 \code{summary$elapsed_seconds} measures the stock comparison adapter, excluding
 stock initialization.
 \code{changes} is a data frame with \code{package}, \code{severity} (\code{error}, \code{warning},
@@ -62,11 +66,19 @@ comparison. These details persist in the saved result. Stock calls a pair
 \code{unchanged} when it has no new problems, so it may still have removed problems.
 }
 \description{
-Verify a completed preparation and compare the frozen CRAN baseline with the
+Verify a completed preparation and compare the frozen repository baseline with the
 current development checkout using the package's guarded stock
 \code{revdepcheck} adapter.
 }
 \details{
+A successful comparison means stock found no new problems in the
+requested pairs. Existing errors may remain. A named retry requires a
+complete preparation. It restores missing packages, checks namespace
+loading and stages archives only for the requested targets, their
+dependencies and the requirements of both versions of the subject.
+Comparison can still fetch sources for cached binaries.
+Use \code{verbose = TRUE} to see these downloads.
+
 Ordinary retries retain complete pairs and retry unfinished pairs. Keep the
 run directory to resume an unfinished comparison. Completed results can be
 reused without the old comparison workspace or logs. Binary admission checks

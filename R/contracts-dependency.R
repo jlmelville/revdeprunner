@@ -308,29 +308,55 @@ discover_dependency_universe <- function(
   base_packages,
   repositories,
   candidate_dependencies = empty_candidate_dependencies(),
-  target_repos = NULL
+  target_repos = NULL,
+  selected = targets$package
 ) {
   selected_packages <- preparation_package_rows(
     packages,
     repositories,
-    targets$package,
+    selected,
     target_repos
   )
-  rownames(selected_packages) <- NULL
-  target_packages <- reverse_dependency_target_packages(
-    packages,
-    repositories,
-    target_repos
+  if (sum(packages$Package == runner_supplied) > 1L) {
+    baseline <- revdep_plan_baseline(
+      runner_supplied,
+      list(packages = packages, repositories = repositories)
+    )
+    selected_packages[
+      selected_packages$Package == runner_supplied,
+    ] <- baseline
+  }
+  # Parse each visited package/field once, even across overlapping targets.
+  index <- stats::setNames(
+    seq_len(nrow(selected_packages)),
+    selected_packages$Package
   )
-  rownames(target_packages) <- NULL
+  parsed <- new.env(parent = emptyenv())
+  dependencies_of <- function(package, field) {
+    key <- paste(package, field)
+    if (is.null(parsed[[key]])) {
+      deps <- parse_stock_dependency_field(
+        selected_packages[[field]][[index[[package]]]],
+        field
+      )
+      if (identical(package, runner_supplied)) {
+        deps <- union(
+          deps,
+          candidate_dependencies$dependency[
+            candidate_dependencies$relationship == field
+          ]
+        )
+      }
+      assign(key, deps, envir = parsed)
+    }
+    parsed[[key]]
+  }
   edges <- lapply(
     targets$package,
     discover_target_dependency_edges,
-    packages = selected_packages,
-    target_packages = target_packages,
+    index = index,
     base_packages = base_packages,
-    runner_supplied = runner_supplied,
-    candidate_dependencies = candidate_dependencies
+    dependencies_of = dependencies_of
   )
   edges <- normalize_dependency_edges(edges)
   dependencies <- dependency_disposition_table(
@@ -344,74 +370,56 @@ discover_dependency_universe <- function(
 
 discover_target_dependency_edges <- function(
   target,
-  packages,
-  target_packages,
+  index,
   base_packages,
-  runner_supplied,
-  candidate_dependencies
+  dependencies_of
 ) {
   pending <- target
   visited <- character()
   edges <- list()
-
-  while (length(pending) > 0L) {
-    from_package <- pending[[1L]]
+  while (length(pending)) {
+    from <- pending[[1L]]
     pending <- pending[-1L]
-    if (from_package %in% visited) {
+    if (from %in% visited) {
       next
     }
-    visited <- c(visited, from_package)
-
-    source_packages <- if (identical(from_package, target)) {
-      target_packages
-    } else {
-      packages
-    }
-    package_index <- match(from_package, source_packages$Package)
-    if (is.na(package_index)) {
-      next
-    }
-    fields <- if (identical(from_package, target)) {
+    visited <- c(visited, from)
+    fields <- if (identical(from, target)) {
       stock_runner_first_level_fields()
     } else {
       stock_runner_recursive_fields()
     }
     for (field in fields) {
-      dependencies <- parse_stock_dependency_field(
-        source_packages[[field]][[package_index]],
-        field
+      dependencies <- dependencies_of(from, field)
+      if (!length(dependencies)) {
+        next
+      }
+      edges[[length(edges) + 1L]] <- data.frame(
+        target = target,
+        from_package = from,
+        dependency = dependencies,
+        relationship = field,
+        stringsAsFactors = FALSE
       )
-      if (identical(from_package, runner_supplied)) {
-        dependencies <- union(
-          dependencies,
-          candidate_dependencies$dependency[
-            candidate_dependencies$relationship == field
-          ]
-        )
-      }
-      for (dependency in dependencies) {
-        edges[[length(edges) + 1L]] <- data.frame(
-          target = target,
-          from_package = from_package,
-          dependency = dependency,
-          relationship = field,
-          stringsAsFactors = FALSE
-        )
-      }
-
-      expandable <- dependencies[
-        !dependencies %in% c("R", base_packages) &
-          dependencies %in% packages$Package &
-          !dependencies %in% visited
-      ]
-      pending <- c(pending, expandable)
+      expandable <- setdiff(dependencies, c("R", base_packages, visited))
+      pending <- c(pending, expandable[!is.na(index[expandable])])
     }
   }
-
   edges
 }
 
 parse_stock_dependency_field <- function(value, field) {
+  entries <- stock_dependency_entries(value, field)
+  unique(vapply(
+    entries,
+    parse_stock_dependency_entry,
+    character(1L),
+    field = field,
+    USE.NAMES = FALSE
+  ))
+}
+
+stock_dependency_entries <- function(value, field) {
   if (!is.character(value) || length(value) != 1L) {
     stop(
       "Dependency metadata fields must be scalar character values.",
@@ -437,16 +445,11 @@ parse_stock_dependency_field <- function(value, field) {
     )
   }
 
-  dependencies <- vapply(
-    entries,
-    parse_stock_dependency_entry,
-    character(1L),
-    field = field
-  )
-  unique(unname(dependencies))
+  entries
 }
 
-parse_stock_dependency_entry <- function(entry, field) {
+parse_stock_dependency_entry <- function(entry, field, details = FALSE) {
+  operator <- version <- ""
   package_pattern <- "([A-Za-z][A-Za-z0-9.]*[A-Za-z0-9]|R)"
   if (grepl(paste0("^", package_pattern, "$"), entry)) {
     dependency <- entry
@@ -471,12 +474,22 @@ parse_stock_dependency_entry <- function(entry, field) {
       )
     }
     dependency <- match[[2L]]
+    operator <- match[[3L]]
+    version <- match[[4L]]
   }
-
-  if (identical(dependency, "R")) {
+  if (!identical(dependency, "R")) {
+    validate_package_name(dependency)
+  }
+  if (!details) {
     return(dependency)
   }
-  validate_package_name(dependency)
+  data.frame(
+    dependency = dependency,
+    relationship = field,
+    operator = operator,
+    version = version,
+    stringsAsFactors = FALSE
+  )
 }
 
 valid_dependency_version <- function(version, dependency) {

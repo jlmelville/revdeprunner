@@ -21,8 +21,12 @@
 #' @param cache Cache directories to inspect for compatible binaries and source
 #'   archives matching the frozen repository checksum. `NULL`
 #'   uses the ordinary `crancache` directory and the current runner-managed
-#'   binary and source caches when they exist. An explicit value replaces
-#'   default discovery. Use `character()` to skip provider directories.
+#'   binary and source caches when they exist. Automatic binary reuse needs
+#'   a local build record matching the frozen source checksum, the build
+#'   environment and the hard dependencies used for installation. Explicit
+#'   paths replace default discovery and trust compatible external binaries
+#'   even without such records. Binaries in the runner's data directory
+#'   always need a matching record. Use `character()` to skip provider directories.
 #' @param repos Named source repository base URLs. `NULL` combines the
 #'   configured repositories with the standard Bioconductor repositories. An
 #'   explicit value is used exactly. When a named `CRAN` repository is present,
@@ -40,6 +44,10 @@
 #'   requirements are metadata clues, not a
 #'   platform-readiness check. Repository-unavailable `Suggests` remain in
 #'   `unavailable`, but do not enter preparation requirements.
+#'   `summary$baseline_repository` identifies the released subject's origin.
+#'   `summary$failed_indexes` lists inaccessible dependency-only indexes.
+#'   An inaccessible target index stops planning. A complete search with no
+#'   targets returns an empty plan that you can inspect.
 #'
 #' @details
 #' `workload` explains the selected targets and their direct dependency roots.
@@ -52,6 +60,8 @@
 #' across roots and targets; they are not estimates of packages saved by dropping
 #' a dependency. Native counts mean packages declaring `NeedsCompilation: yes`;
 #' source-build counts reflect cache availability at planning time.
+#' `targets$preparation_requirements` counts the target's dependencies.
+#' The corresponding target row of `workload` also counts the target itself.
 #'
 #' Preparation creates reusable dependency binaries. Comparison still runs source
 #' checks of each selected target against both released and development versions
@@ -93,6 +103,27 @@ revdep_plan <- function(
 
   target_repos <- normalize_target_repos(target_repos, repositories$bases)
   database <- revdep_plan_package_database(repositories$bases)
+  failed <- attr(database, "failed_indexes", exact = TRUE)
+  missing <- intersect(
+    target_repo_names(target_repos, repositories$bases),
+    failed
+  )
+  if (length(missing)) {
+    locations <- sprintf("%s (%s)", missing, repositories$contrib[missing])
+    stop(
+      "Target index unavailable for ",
+      paste(locations, collapse = ", "),
+      ". Check the repositories and rerun revdep_plan().",
+      call. = FALSE
+    )
+  }
+  if (length(failed)) {
+    warning(
+      "Dependency indexes unavailable: ",
+      paste(failed, collapse = ", "),
+      call. = FALSE
+    )
+  }
   canonical <- revdep_plan_canonical_rows(database, repositories$contrib)
   enriched <- revdep_plan_system_requirements(
     canonical$database,
@@ -130,7 +161,8 @@ revdep_plan <- function(
     snapshot,
     cache_roots,
     selected_targets,
-    cohort$target_repos
+    cohort,
+    trust_external = !is.null(cache)
   )
   unavailable <- revdep_plan_unavailable(discovered)
   targets <- revdep_plan_target_burden(targets, discovered, requirements)
@@ -147,6 +179,7 @@ revdep_plan <- function(
     cache_roots
   )
 
+  summary$failed_indexes <- paste(failed, collapse = ", ")
   plan <- structure(
     list(
       summary = summary,
@@ -163,7 +196,9 @@ revdep_plan <- function(
   attr(plan, "cohort") <- cohort
   attr(plan, "selected_targets") <- selected_targets
   attr(plan, "discovered") <- discovered
+  attr(plan, "failed_indexes") <- failed
   attr(plan, "cache_roots") <- cache_roots
+  attr(plan, "trust_external") <- !is.null(cache)
   attr(plan, "candidate_dependencies") <- candidate_dependencies
   plan
 }
@@ -178,6 +213,10 @@ print.revdep_plan <- function(x, ...) {
     summary$development_version,
     summary$baseline_version
   ))
+  cat(sprintf("Baseline repository: %s\n", summary$baseline_repository))
+  if (isTRUE(nzchar(summary$failed_indexes))) {
+    cat(sprintf("Unavailable dependency indexes: %s\n", summary$failed_indexes))
+  }
   target_repos <- target_repo_names(
     attr(x, "cohort")$target_repos,
     attr(x, "snapshot")$repositories
@@ -481,7 +520,40 @@ revdep_plan_default_repositories <- function() {
 }
 
 revdep_plan_package_database <- function(repos) {
-  utils::available.packages(repos = repos, filters = list(), type = "source")
+  # A combined query silently drops unreachable repositories. A readable
+  # zero-row index, in contrast, is positive evidence of coverage.
+  indexes <- lapply(repos, function(repo) {
+    # R temporarily suppresses download warnings while trying alternate
+    # formats. Let that fallback finish, including restoring its options.
+    old <- options(warn = 0L)
+    on.exit(options(old))
+    warned <- FALSE
+    index <- tryCatch(
+      withCallingHandlers(
+        utils::available.packages(
+          repos = repo,
+          filters = list(),
+          type = "source"
+        ),
+        warning = function(w) {
+          if (getOption("warn") >= 0L) {
+            warned <<- TRUE
+          }
+          invokeRestart("muffleWarning")
+        }
+      ),
+      error = function(e) NULL
+    )
+    if (is.null(index) || (warned && !nrow(index))) NULL else index
+  })
+  failed <- vapply(indexes, is.null, logical(1L))
+  database <- if (all(failed)) {
+    data.frame()
+  } else {
+    do.call(rbind, unname(indexes[!failed]))
+  }
+  attr(database, "failed_indexes") <- names(repos)[failed]
+  database
 }
 
 revdep_plan_cran_database <- function() {
@@ -576,9 +648,22 @@ revdep_plan_canonical_rows <- function(database, repositories) {
 
 revdep_plan_system_requirements <- function(database, repositories) {
   packages <- as.data.frame(database, stringsAsFactors = FALSE, optional = TRUE)
+  packages$SystemRequirements <- rep(NA_character_, nrow(packages))
+  packages$SystemRequirementsStatus <- rep("unknown", nrow(packages))
+  cran <- repositories[tolower(names(repositories)) == "cran"]
+  if (
+    !length(cran) ||
+      !any(vapply(
+        cran,
+        function(url) {
+          grepl("^https?://", url) && any(startsWith(packages$Repository, url))
+        },
+        logical(1L)
+      ))
+  ) {
+    return(list(database = packages, status = "skipped"))
+  }
   metadata <- revdep_plan_cran_database()
-  packages$SystemRequirements <- NA_character_
-  packages$SystemRequirementsStatus <- "unknown"
   if (
     is.null(metadata) ||
       !is.data.frame(metadata) ||
@@ -880,29 +965,7 @@ revdep_plan_runner_cache_roots <- function() {
   vapply(candidates[available], normalize_cache_root, character(1L))
 }
 
-revdep_plan_cache_artifacts <- function(cache_roots, requested) {
-  rows <- lapply(
-    cache_roots,
-    observe_cache_artifacts,
-    requested = requested
-  )
-  rows <- Filter(function(rows) nrow(rows) > 0L, rows)
-  if (length(rows) == 0L) {
-    empty_artifact_observations()
-  } else {
-    do.call(rbind, rows)
-  }
-}
-
-revdep_plan_requirements <- function(
-  discovered,
-  snapshot,
-  cache_roots,
-  targets,
-  target_repos = NULL
-) {
-  install <- discovered$dependencies$disposition == "install"
-  dependencies <- discovered$dependencies[install, , drop = FALSE]
+revdep_requirement_identities <- function(targets, dependencies) {
   requirements <- dependencies[c("dependency", "version")]
   names(requirements)[[1L]] <- "package"
   requirements <- rbind(targets[c("package", "version")], requirements)
@@ -911,6 +974,29 @@ revdep_plan_requirements <- function(
     ,
     drop = FALSE
   ]
+  requirements <- requirements[
+    order(requirements$package, method = "radix"),
+    ,
+    drop = FALSE
+  ]
+  rownames(requirements) <- NULL
+  requirements
+}
+
+revdep_plan_requirements <- function(
+  discovered,
+  snapshot,
+  cache_roots,
+  targets,
+  cohort,
+  trust_external
+) {
+  dependencies <- discovered$dependencies[
+    discovered$dependencies$disposition == "install",
+    ,
+    drop = FALSE
+  ]
+  requirements <- revdep_requirement_identities(targets, dependencies)
   if (nrow(requirements) == 0L) {
     return(data.frame(
       package = character(),
@@ -924,7 +1010,6 @@ revdep_plan_requirements <- function(
       stringsAsFactors = FALSE
     ))
   }
-  requirements <- requirements[order(requirements$package, method = "radix"), ]
   required_by <- table(dependencies$dependency)
   requirements$required_by <- as.integer(required_by[requirements$package])
   requirements$required_by[is.na(requirements$required_by)] <- 0L
@@ -932,7 +1017,7 @@ revdep_plan_requirements <- function(
     snapshot$packages,
     snapshot$repositories,
     targets$package,
-    target_repos
+    cohort$target_repos
   )
   packages <- packages[match(requirements$package, packages$Package), ]
   requirements$needs_compilation <- vapply(
@@ -943,23 +1028,25 @@ revdep_plan_requirements <- function(
   requirements$system_requirements_status <- packages$SystemRequirementsStatus
   requirements$system_requirements <- packages$SystemRequirements
 
-  keys <- package_version_key(requirements$package, requirements$version)
-  artifacts <- revdep_plan_cache_artifacts(cache_roots, keys)
-  built <- built_r_major_minor(artifacts$built)
-  compatible <- artifacts$status == "ok" &
-    artifacts$archive_type == "binary" &
-    !is.na(built) &
-    built == revdep_plan_r_major_minor() &
-    !is.na(artifacts$platform) &
-    artifacts$platform == R.version$platform
-  artifacts <- artifacts[compatible, , drop = FALSE]
-  artifact_keys <- package_version_key(artifacts$package, artifacts$version)
-  hit <- match(keys, artifact_keys)
+  requests <- requirements[c("package", "version")]
+  artifacts <- select_cached_binaries(
+    observe_cache_roots(cache_roots, requests),
+    binary_build_graph(
+      binary_source_inputs(requests, packages),
+      discovered,
+      cohort,
+      snapshot,
+      revdep_compatibility_lane()
+    ),
+    Sys.getenv(
+      "REVDEP_RUNNER_DATA",
+      unset = tools::R_user_dir("revdeprunner", "data")
+    ),
+    trust_external
+  )
+  hit <- match(requirements$package, artifacts$package)
   requirements$action <- ifelse(is.na(hit), "download-build", "reuse")
-  requirements$cache_source <- NA_character_
-  requirements$cache_source[!is.na(hit)] <- artifacts$cache_root[hit[
-    !is.na(hit)
-  ]]
+  requirements$cache_source <- artifacts$cache_root[hit]
   rownames(requirements) <- NULL
   requirements
 }
@@ -1052,6 +1139,12 @@ revdep_plan_summary <- function(
     package = package_description[["Package"]],
     development_version = package_description[["Version"]],
     baseline_version = baseline$Version[[1L]],
+    baseline_repository = names(snapshot$repositories)[[
+      snapshot_repository_priority(
+        baseline$Repository[[1L]],
+        snapshot$repositories
+      )
+    ]],
     snapshot_id = snapshot$snapshot_id,
     recursive = settings$recursive,
     max_recursive = if (is.null(settings$max_recursive)) {
@@ -1120,6 +1213,12 @@ validate_public_revdep_plan <- function(plan) {
   discovered <- attr(plan, "discovered", exact = TRUE)
   cache_roots <- attr(plan, "cache_roots", exact = TRUE)
   candidate_dependencies <- attr(plan, "candidate_dependencies", exact = TRUE)
+  if (is.null(attr(plan, "trust_external", exact = TRUE))) {
+    stop(
+      "This saved plan predates build verification. Recreate it with revdep_plan().",
+      call. = FALSE
+    )
+  }
   if (
     !inherits(plan, "revdep_plan") ||
       !is.list(plan) ||
@@ -1131,6 +1230,8 @@ validate_public_revdep_plan <- function(plan) {
       !is.data.frame(plan$requirements) ||
       !is.data.frame(plan$unavailable) ||
       !is.data.frame(plan$repository_alternates) ||
+      !(isTRUE(attr(plan, "trust_external")) ||
+        isFALSE(attr(plan, "trust_external"))) ||
       !is.character(cache_roots)
   ) {
     stop("`package` is not a valid `revdep_plan` object.", call. = FALSE)
@@ -1159,12 +1260,42 @@ validate_public_revdep_plan <- function(plan) {
   if (!is.logical(selected_rows) || anyNA(selected_rows)) {
     stop("`package` is not a valid `revdep_plan` object.", call. = FALSE)
   }
-  visible_selected <- cohort$targets[
-    match(plan$targets$package[selected_rows], cohort$targets$package),
-    ,
-    drop = FALSE
-  ]
-  rownames(visible_selected) <- NULL
+  baseline <- revdep_plan_baseline(cohort$package, snapshot)
+  baseline_repo <- names(snapshot$repositories)[[
+    snapshot_repository_priority(
+      baseline$Repository[[1L]],
+      snapshot$repositories
+    )
+  ]]
+  rows <- reverse_dependency_target_packages(
+    snapshot$packages,
+    snapshot$repositories,
+    cohort$target_repos
+  )
+  urls <- rows$Repository[match(cohort$targets$package, rows$Package)]
+  origins <- names(snapshot$repositories)[vapply(
+    urls,
+    snapshot_repository_priority,
+    integer(1L),
+    repositories = snapshot$repositories
+  )]
+  if (
+    !all(names(cohort$targets) %in% names(plan$targets)) ||
+      !all(c("package", "version") %in% names(plan$requirements)) ||
+      !identical(plan$targets[names(cohort$targets)], cohort$targets) ||
+      !identical(plan$targets$repository, origins) ||
+      !identical(plan$summary$baseline_version, baseline$Version[[1L]]) ||
+      !identical(plan$summary$baseline_repository, baseline_repo) ||
+      !identical(
+        plan$summary$failed_indexes,
+        paste(attr(plan, "failed_indexes", exact = TRUE), collapse = ", ")
+      )
+  ) {
+    stop(
+      "`package` is not a valid `revdep_plan` object. Recreate it with revdep_plan().",
+      call. = FALSE
+    )
+  }
   expected_discovered <- discover_dependency_universe(
     selected,
     snapshot$packages,
@@ -1176,7 +1307,18 @@ validate_public_revdep_plan <- function(plan) {
   )
   description <- revdep_plan_description(package_root)
   if (
-    !identical(selected, visible_selected) ||
+    !identical(selected$package, plan$targets$package[selected_rows]) ||
+      !identical(
+        plan$requirements[c("package", "version")],
+        revdep_requirement_identities(
+          selected,
+          expected_discovered$dependencies[
+            expected_discovered$dependencies$disposition == "install",
+            ,
+            drop = FALSE
+          ]
+        )
+      ) ||
       !identical(discovered, expected_discovered) ||
       !identical(plan$summary$package, description[["Package"]]) ||
       !identical(plan$summary$snapshot_id, snapshot$snapshot_id) ||

@@ -5,12 +5,17 @@ acquire_revdep_baseline <- function(cohort, snapshot, data_root, path_plan) {
   }
   source_url <- source_acquisition_url(package_row)
   archive_name <- source_acquisition_archive_name(source_url)
+  checksum <- source_acquisition_md5(package_row)
+  if (is.na(checksum)) {
+    stop("The frozen baseline source checksum is unavailable.", call. = FALSE)
+  }
   directory <- ensure_revdep_directory(
     file.path(
       data_root,
       "baselines",
       cohort$package,
-      package_row$Version[[1L]]
+      package_row$Version[[1L]],
+      checksum
     ),
     "baseline directory"
   )
@@ -43,7 +48,6 @@ acquire_revdep_baseline <- function(cohort, snapshot, data_root, path_plan) {
 }
 
 validate_baseline_source <- function(path, cohort, snapshot) {
-  validate_reverse_dependency_cohort(cohort, snapshot)
   path <- normalize_regular_artifact_file(path, "baseline source archive")
   filename <- archive_filename_fields(basename(path))
   metadata <- read_archive_metadata(path, filename)

@@ -1,5 +1,5 @@
 source_acquisition_schema_version <- function() {
-  "revdeprunner-source-acquisition/v2"
+  "revdeprunner-source-acquisition/v3"
 }
 
 acquire_source_artifact_in_context <- function(
@@ -7,7 +7,8 @@ acquire_source_artifact_in_context <- function(
   source_plan,
   path_plan,
   previous = NULL,
-  cache_observations = NULL
+  cache_observations = NULL,
+  verbose = FALSE
 ) {
   package <- validate_package_name(package)
   source <- source_acquisition_planned_row(source_plan, package)
@@ -27,12 +28,12 @@ acquire_source_artifact_in_context <- function(
     return(previous)
   }
 
+  cached <- reuse_cached_source_acquisition(source, source_plan, path_plan)
+  if (!is.null(cached)) {
+    return(cached)
+  }
   external <- NULL
   if (!is.null(cache_observations)) {
-    cached <- reuse_cached_source_acquisition(source, source_plan, path_plan)
-    if (!is.null(cached)) {
-      return(cached)
-    }
     external <- find_cached_source(source, cache_observations, path_plan)
   }
 
@@ -45,6 +46,12 @@ acquire_source_artifact_in_context <- function(
       fileext = package_archive_suffix(archive_name)
     )
     on.exit(unlink(path, force = TRUE), add = TRUE)
+    revdep_progress(
+      verbose,
+      "Downloading source for comparison: %s %s.",
+      package,
+      source$version[[1L]]
+    )
     download_preparation_source(
       source$source_url[[1L]],
       path,
@@ -68,7 +75,7 @@ acquire_source_artifact_in_context <- function(
   cache_path <- publish_source_cache_artifact(
     path,
     artifact,
-    source$source_url[[1L]],
+    source,
     path_plan
   )
   acquisition <- new_source_acquisition(
@@ -112,10 +119,6 @@ reuse_cached_source_acquisition <- function(source, source_plan, path_plan) {
     },
     error = function(error) NULL
   )
-  if (!is.null(cached)) {
-    # The archive can have been published before the index was updated.
-    cranlike::add_PACKAGES(basename(path), dir = dirname(path))
-  }
   cached
 }
 
@@ -221,17 +224,18 @@ validate_source_acquisition_record <- function(
       call. = FALSE
     )
   }
-  expected_path <- source_acquisition_cache_path(path_plan, source)
+  expected_path <- source_acquisition_cache_path(
+    path_plan,
+    source,
+    artifact$sha256
+  )
   if (!identical(acquisition$cache_path, expected_path)) {
     stop(
       "Source acquisition cache path is not deterministic.",
       call. = FALSE
     )
   }
-  cache_path <- normalize_artifact_path(acquisition$cache_path, path_plan)
-  if (!identical(dirname(cache_path), runner_source_cache_contrib(path_plan))) {
-    stop("Source acquisition cache path is invalid.", call. = FALSE)
-  }
+  normalize_artifact_path(acquisition$cache_path, path_plan)
   validate_package_archive(
     acquisition$cache_path,
     artifact,
@@ -389,9 +393,15 @@ validate_source_acquisition_md5 <- function(path, expected_md5) {
   invisible(observed)
 }
 
-source_acquisition_cache_path <- function(path_plan, source) {
+source_acquisition_cache_path <- function(path_plan, source, sha256 = NULL) {
+  checksum <- source$expected_md5[[1L]]
+  if (is.na(checksum)) {
+    checksum <- sha256
+  }
   file.path(
-    runner_source_cache_contrib(path_plan),
+    runtime_role_path(path_plan, "source-cache"),
+    "artifacts",
+    checksum,
     source_cache_archive_name(
       source$package[[1L]],
       source$version[[1L]],

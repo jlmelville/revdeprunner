@@ -42,3 +42,43 @@ test_that("checkout snapshots prune excluded roots before inspecting their conte
     before
   ))
 })
+
+test_that("checkout identity includes execute bits and rejects nested directory links", {
+  root <- withr::local_tempdir()
+  write_revdep_run_candidate(root)
+  file <- file.path(root, "configure")
+  writeLines("#!/bin/sh", file)
+  Sys.chmod(file, "0755")
+  before <- revdeprunner:::checkout_identity(root, "SubjectPkg")
+  Sys.chmod(file, "0644")
+  after <- revdeprunner:::checkout_identity(root, "SubjectPkg")
+  expect_false(identical(before, after))
+  expect_true(file.symlink(
+    withr::local_tempdir(),
+    file.path(root, "R", "link")
+  ))
+  expect_error(
+    revdeprunner:::checkout_identity(root, "SubjectPkg"),
+    "symbolic links"
+  )
+  expect_error(
+    revdeprunner:::stock_adapter_copy_checkout(root, withr::local_tempdir()),
+    "symbolic links"
+  )
+})
+
+test_that("a private umask preserves an executable checkout identity", {
+  root <- withr::local_tempdir()
+  copy <- withr::local_tempdir()
+  write_revdep_run_candidate(root)
+  configure <- file.path(root, "configure")
+  writeLines("#!/bin/sh", configure)
+  Sys.chmod(configure, "0755", use_umask = FALSE)
+  previous <- Sys.umask("0077")
+  on.exit(Sys.umask(previous), add = TRUE)
+  revdeprunner:::stock_adapter_copy_checkout(root, copy)
+  expect_identical(
+    revdeprunner:::checkout_identity(copy, "SubjectPkg"),
+    revdeprunner:::checkout_identity(root, "SubjectPkg")
+  )
+})

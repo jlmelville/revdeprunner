@@ -55,7 +55,8 @@ validate_source_acquisition_plan <- function(
   snapshot,
   binary_reuse,
   lane,
-  path_plan
+  path_plan,
+  required = binary_reuse$requests$package
 ) {
   validate_composite_contract_record(
     plan,
@@ -102,7 +103,7 @@ validate_source_acquisition_plan <- function(
   ))
 
   validate_dependency_universe(universe, cohort, snapshot)
-  validate_binary_reuse(binary_reuse, lane, path_plan)
+  validate_binary_reuse(binary_reuse, lane, path_plan, required)
   bindings <- c(
     snapshot_id = snapshot$snapshot_id,
     cohort_id = cohort$cohort_id,
@@ -220,14 +221,15 @@ derive_source_acquisition_rows <- function(
     requirements$package[requirements$role == "target"],
     target_repos
   )
+  selected_packages <- selected_packages[
+    match(available$package, selected_packages$Package),
+    ,
+    drop = FALSE
+  ]
   rows <- lapply(seq_len(nrow(available)), function(index) {
     package <- available$package[[index]]
     version <- available$version[[index]]
-    package_row <- selected_packages[
-      selected_packages$Package == package,
-      ,
-      drop = FALSE
-    ]
+    package_row <- selected_packages[index, , drop = FALSE]
     if (
       nrow(package_row) != 1L ||
         !identical(package_row$Version[[1L]], version)

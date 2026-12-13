@@ -3,7 +3,8 @@ check_preparation_loadability <- function(
   context,
   timeout_seconds,
   checkpoint = NULL,
-  verbose = FALSE
+  verbose = FALSE,
+  required = gate$report$results$package
 ) {
   library <- source_preparation_build_library(context$path_plan)
   results <- lapply(seq_len(nrow(gate$report$results)), function(row) {
@@ -13,7 +14,7 @@ check_preparation_loadability <- function(
   })
   names(results) <- gate$report$results$package
   attempts <- preparation_gate_attempt_records(gate$report$attempts)
-  for (package in names(results)) {
+  for (package in intersect(names(results), required)) {
     result <- results[[package]]
     if (!identical(result$outcome, "prepared")) {
       next
@@ -117,37 +118,77 @@ load_prepared_package <- function(
   )
 }
 
-restore_prepared_library <- function(state, timeout_seconds, verbose = FALSE) {
+restore_prepared_library <- function(
+  state,
+  required,
+  timeout_seconds,
+  verbose = FALSE
+) {
   context <- state$context
   ensure_revdep_directory(context$path_plan$runs_root, "run directory")
   validate_resolved_runtime_anchor(context$path_plan$runs_root, "runs_root")
   library <- source_preparation_build_library(context$path_plan)
-  packages <- c(state$gate$report$results$package, state$baseline$package)
-  versions <- c(state$gate$report$results$version, state$baseline$version)
-  present <- vapply(
-    seq_along(packages),
-    function(index) {
-      source_preparation_library_has_package(
-        library,
-        packages[[index]],
-        versions[[index]]
-      )
-    },
-    logical(1L)
+  gate <- state$gate
+  versions <- stats::setNames(
+    gate$report$results$version,
+    gate$report$results$package
   )
-  if (!all(present)) {
-    state$gate <- do.call(
-      prepare_dependency_universe,
-      c(
-        context,
-        list(
-          baseline_source = state$baseline$path,
-          previous = state$gate,
-          timeout_seconds = timeout_seconds,
-          verbose = verbose
+  versions[[state$baseline$package]] <- state$baseline$version
+  packages <- c(required, state$baseline$package)
+  missing <- packages[
+    !vapply(
+      packages,
+      function(package) {
+        source_preparation_library_has_package(
+          library,
+          package,
+          versions[[package]]
         )
-      )
+      },
+      logical(1L)
     )
+  ]
+  if (!length(missing)) {
+    return(invisible(NULL))
   }
-  state
+
+  # Comparison can only restore completed work from the pinned artifacts.
+  # Keep the original preparation report and the other targets untouched.
+  validate_preparation_gate(gate, context, required)
+  steps <- preparation_dependency_steps(context$universe, context$snapshot)
+  for (package in intersect(steps, missing)) {
+    revdep_progress(verbose, "Restoring prepared package: %s.", package)
+    if (identical(package, state$baseline$package)) {
+      install_runner_supplied_baseline(
+        state$baseline$path,
+        context,
+        library,
+        timeout_seconds,
+        verbose
+      )
+      next
+    }
+    binary <- prepared_binary(package, gate, context)
+    attempt <- preparation_gate_install_binary_artifact(
+      package,
+      versions[[package]],
+      binary$artifact,
+      binary$path,
+      context,
+      library,
+      timeout_seconds,
+      verbose
+    )
+    if (!identical(attempt$outcome, "success")) {
+      stop(
+        "Unable to restore ",
+        package,
+        ". ",
+        attempt$diagnostic_excerpt,
+        " Run revdep_prepare() again for package logs.",
+        call. = FALSE
+      )
+    }
+  }
+  invisible(NULL)
 }

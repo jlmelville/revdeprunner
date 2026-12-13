@@ -1,12 +1,32 @@
-reuse_cached_binaries <- function(requests, observations, lane, path_plan) {
+reuse_cached_binaries <- function(
+  requests,
+  observations,
+  lane,
+  path_plan,
+  graph,
+  trust_external
+) {
   requests <- normalize_binary_reuse_requests(requests)
+  validate_compatibility_lane(lane)
+  validate_runtime_root_plan(path_plan)
   observations <- normalize_cache_observations(observations, path_plan)
-  selections <- select_cached_binaries(
-    requests,
+  winners <- select_cached_binaries(
     observations,
-    lane,
-    path_plan
+    graph,
+    path_plan$data_root,
+    trust_external
   )
+  hits <- match(requests$package, winners$package, nomatch = 0L)
+  selections <- lapply(seq_len(nrow(requests)), function(i) {
+    bind_cached_binary(
+      winners[hits[[i]], , drop = FALSE],
+      requests$package[[i]],
+      requests$version[[i]],
+      lane,
+      path_plan
+    )
+  })
+  names(selections) <- requests$package
 
   cache_paths <- vapply(
     seq_along(selections),
@@ -58,7 +78,12 @@ new_binary_reuse <- function(
   reuse
 }
 
-validate_binary_reuse <- function(reuse, lane, path_plan) {
+validate_binary_reuse <- function(
+  reuse,
+  lane,
+  path_plan,
+  required = reuse$requests$package
+) {
   fields <- c(
     "lane_id",
     "path_plan_id",
@@ -135,11 +160,9 @@ validate_binary_reuse <- function(reuse, lane, path_plan) {
         call. = FALSE
       )
     }
-    validate_binary_cache_artifact(
-      cache_path,
-      selection$artifact,
-      path_plan
-    )
+    if (selection$package %in% required) {
+      validate_binary_cache_artifact(cache_path, selection$artifact, path_plan)
+    }
   }
 
   invisible(reuse)

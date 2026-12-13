@@ -53,12 +53,8 @@ stock_adapter_results <- function(initialization, process, database) {
       stock_status <- stock$stock_status[[1L]]
       outcome <- if (identical(stock_status, "+")) {
         "unchanged"
-      } else if (identical(stock_status, "-")) {
-        "changed"
-      } else if (stock_status %in% c("i+", "i-", "t+", "t-", "?")) {
-        "incomplete"
       } else {
-        stop("Stock comparison returned an unsupported status.", call. = FALSE)
+        "changed"
       }
     }
     diagnostic <- if (identical(outcome, "incomplete")) {
@@ -190,11 +186,6 @@ stock_adapter_changes <- function(comparisons, results) {
 
 validate_stock_revdepcheck_result <- function(result, context) {
   validate_stock_result_evidence(result)
-  validate_stock_revdepcheck_initialization(
-    result$initialization,
-    context,
-    require_pre_worker = FALSE
-  )
   validate_stock_result_logs(
     result$logs,
     result$initialization,

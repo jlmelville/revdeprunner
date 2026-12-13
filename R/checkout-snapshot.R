@@ -1,4 +1,5 @@
 checkout_identity <- function(path, package) {
+  manifest <- snapshot_directory(path)
   description <- file.path(path, "DESCRIPTION")
   if (!utils::file_test("-f", description)) {
     stop("Copied package checkout has no DESCRIPTION.", call. = FALSE)
@@ -11,10 +12,6 @@ checkout_identity <- function(path, package) {
   ) {
     stop("Copied package checkout identity is inconsistent.", call. = FALSE)
   }
-  manifest <- snapshot_directory(
-    path,
-    exclude = c(".git", ".Rproj.user", "revdep")
-  )
   list(
     package = package,
     version = validate_package_version(unname(record[1L, "Version"])),
@@ -28,44 +25,38 @@ checkout_identity <- function(path, package) {
   )
 }
 
-snapshot_directory <- function(root, exclude = character()) {
-  root <- normalize_runtime_anchor(root, "snapshot root")
-  entries <- list.files(
-    root,
-    all.files = TRUE,
-    full.names = TRUE,
-    no.. = TRUE
-  )
-  entries <- entries[!basename(entries) %in% exclude]
+checkout_entries <- function(root, top = TRUE) {
+  entries <- list.files(root, all.files = TRUE, full.names = TRUE, no.. = TRUE)
+  if (top) {
+    entries <- entries[
+      !basename(entries) %in% c(".git", ".Rproj.user", "revdep")
+    ]
+  }
   if (any(vapply(entries, path_is_link, logical(1L)))) {
     stop("Snapshot roots must not contain symbolic links.", call. = FALSE)
   }
-  paths <- unlist(
-    lapply(entries, function(entry) {
-      if (!dir.exists(entry)) {
-        return(entry)
-      }
-      list.files(
-        entry,
-        all.files = TRUE,
-        full.names = TRUE,
-        recursive = TRUE,
-        include.dirs = FALSE,
-        no.. = TRUE
-      )
-    }),
-    use.names = FALSE
-  )
+  entries
+}
+
+snapshot_directory <- function(root) {
+  root <- normalize_runtime_anchor(root, "snapshot root")
+  files <- function(directory, top = FALSE) {
+    entries <- checkout_entries(directory, top)
+    directories <- dir.exists(entries)
+    c(
+      entries[!directories],
+      unlist(lapply(entries[directories], files), use.names = FALSE)
+    )
+  }
+  paths <- files(root, TRUE)
   if (length(paths) == 0L) {
     return(data.frame(
       relative_path = character(),
       size_bytes = numeric(),
+      executable = logical(),
       sha256 = character(),
       stringsAsFactors = FALSE
     ))
-  }
-  if (any(vapply(paths, path_is_link, logical(1L)))) {
-    stop("Snapshot roots must not contain symbolic links.", call. = FALSE)
   }
   info <- file.info(paths, extra_cols = FALSE)
   if (anyNA(info$isdir) || any(info$isdir)) {
@@ -75,6 +66,8 @@ snapshot_directory <- function(root, exclude = character()) {
   snapshot <- data.frame(
     relative_path = relative,
     size_bytes = unname(info$size),
+    # A private umask can drop group and other bits on a faithful copy.
+    executable = unname(file.access(paths, mode = 1L) == 0L),
     sha256 = vapply(
       paths,
       function(path) {

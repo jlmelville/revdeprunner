@@ -140,7 +140,7 @@ test_that("source acquisition downloads, validates, caches, and reuses", {
   )
   expect_identical(
     acquisition$schema_version,
-    "revdeprunner-source-acquisition/v2"
+    "revdeprunner-source-acquisition/v3"
   )
   expect_match(acquisition$acquisition_id, "^sha256:[a-f0-9]{64}$")
   expect_identical(acquisition$package, "BuildPkg")
@@ -158,11 +158,11 @@ test_that("source acquisition downloads, validates, caches, and reuses", {
   )
   expect_true(file.exists(acquisition$cache_path))
   expect_identical(
-    dirname(acquisition$cache_path),
-    revdeprunner:::runner_source_cache_contrib(fixture$path_plan)
+    basename(dirname(acquisition$cache_path)),
+    acquisition$expected_md5
   )
   expect_true(file.exists(file.path(
-    dirname(acquisition$cache_path),
+    revdeprunner:::runner_source_cache_contrib(fixture$path_plan),
     "PACKAGES"
   )))
   expect_false(dir.exists(file.path(fixture$paths[[2L]], "warehouse")))
@@ -185,25 +185,16 @@ test_that("source acquisition downloads, validates, caches, and reuses", {
   expect_length(source_download_staging_files(fixture), 0L)
 })
 
-test_that("source acquisition replaces a stale same-name cache entry", {
+test_that("source acquisition refuses to overwrite corrupted pinned evidence", {
   fixture <- make_source_download_fixture()
   on.exit(unlink(fixture$root, recursive = TRUE), add = TRUE)
   first <- acquire_fixture_source(fixture, "BuildPkg")
   writeBin(charToRaw("stale source"), first$cache_path)
-
-  refreshed <- acquire_fixture_source(fixture, "BuildPkg")
-
-  expect_identical(refreshed$cache_path, first$cache_path)
+  expect_error(acquire_fixture_source(fixture, "BuildPkg"), "SHA-256")
   expect_identical(
-    digest::digest(
-      refreshed$cache_path,
-      algo = "sha256",
-      file = TRUE,
-      serialize = FALSE
-    ),
-    refreshed$artifact$sha256
+    readBin(first$cache_path, "raw", 12L),
+    charToRaw("stale source")
   )
-  expect_invisible(validate_fixture_acquisition(fixture, refreshed))
   expect_length(source_download_staging_files(fixture), 0L)
 })
 
@@ -405,4 +396,96 @@ test_that("source acquisition validation rejects mutation and stale payloads", {
     "SHA-256 identity",
     fixed = TRUE
   )
+})
+
+test_that("a second archive of the same version preserves the first acquisition", {
+  fixture <- make_source_download_fixture()
+  on.exit(unlink(fixture$root, recursive = TRUE), add = TRUE)
+  first <- acquire_fixture_source(fixture, "BuildPkg")
+  make_test_archive(
+    fixture$repository_root,
+    "src/contrib",
+    "BuildPkg",
+    "2.0",
+    "no"
+  )
+  second <- fixture
+  rows <- second$source_plan$sources$package == "BuildPkg"
+  second$source_plan$sources$expected_md5[rows] <- unname(tools::md5sum(
+    fixture$build_archive
+  ))
+  other <- acquire_fixture_source(second, "BuildPkg")
+  expect_false(identical(first$cache_path, other$cache_path))
+  expect_invisible(validate_fixture_acquisition(fixture, first))
+  unlink(fixture$build_archive)
+  expect_identical(
+    revdeprunner:::acquire_source_artifact_in_context(
+      "BuildPkg",
+      fixture$source_plan,
+      fixture$path_plan
+    ),
+    first
+  )
+})
+
+test_that("the same release version can have two distinct pinned baseline archives", {
+  fixture <- make_source_download_fixture()
+  on.exit(unlink(fixture$root, recursive = TRUE), add = TRUE)
+  contracts <- fixture$download_contracts
+  prepare <- function(needs_compilation) {
+    path <- make_test_archive(
+      fixture$repository_root,
+      "src/contrib",
+      "SubjectPkg",
+      "0.1",
+      needs_compilation
+    )
+    db <- contracts$snapshot$packages
+    db$MD5sum[db$Package == "SubjectPkg"] <- unname(tools::md5sum(path))
+    source_acquisition_fixture_contracts(db, contracts$snapshot$repositories)
+  }
+  acquire <- function(x) {
+    revdeprunner:::acquire_revdep_baseline(
+      x$cohort,
+      x$snapshot,
+      fixture$path_plan$data_root,
+      fixture$path_plan
+    )
+  }
+  first <- prepare("no")
+  original <- acquire(first)
+  second <- prepare("yes")
+  changed <- acquire(second)
+  expect_false(identical(original$sha256, changed$sha256))
+  expect_identical(acquire(first), original)
+  expect_identical(acquire(second), changed)
+})
+
+# This is the validation boundary reached on a live workspace resume. The
+# indexes and archive names remain unchanged throughout the substitution.
+test_that("stock staging rejects substituted archive bytes with matching metadata", {
+  root <- withr::local_tempdir()
+  for (kind in c("source", "binary")) {
+    built <- if (kind == "binary") {
+      "R 4.5.2; x86_64-pc-linux-gnu; 2026-08-29; unix"
+    }
+    original <- make_test_archive(root, kind, "OldPkg", "1.0", "no", built)
+    expected <- data.frame(
+      package = "OldPkg",
+      version = "1.0",
+      archive_name = basename(original),
+      sha256 = digest::digest(original, algo = "sha256", file = TRUE)
+    )
+    directory <- file.path(root, kind, "staged")
+    manifest <- revdeprunner:::seed_stock_cache_repository(
+      original,
+      expected,
+      directory
+    )
+    make_test_archive(directory, ".", "OldPkg", "1.0", "yes", built)
+    expect_error(
+      revdeprunner:::validate_stock_cache_repository(directory, manifest),
+      "artifact hash differs"
+    )
+  }
 })

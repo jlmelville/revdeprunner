@@ -38,7 +38,8 @@ prepare_dependency_universe <- function(
       validate_preparation_gate_record(
         previous,
         context,
-        require_hit_install_attempts = FALSE
+        require_hit_install_attempts = FALSE,
+        execution_order = execution_order
       )
     )
   }
@@ -142,6 +143,18 @@ prepare_dependency_universe <- function(
   }
   build_library <- source_preparation_build_library(path_plan)
 
+  blockers <- preparation_blocker_index(universe)
+  graph <- binary_build_graph(
+    source_plan$sources,
+    universe,
+    cohort,
+    snapshot,
+    lane
+  )
+  built <- stats::setNames(
+    rep(NA_character_, length(execution_steps)),
+    execution_steps
+  )
   for (package in execution_steps) {
     if (identical(package, universe$runner_supplied)) {
       revdep_progress(verbose, "Installing released subject: %s.", package)
@@ -152,6 +165,7 @@ prepare_dependency_universe <- function(
         timeout_seconds,
         verbose = verbose
       )
+      built[[package]] <- binary_build_key(graph, package, built)
       next
     }
     processed <- processed + 1L
@@ -162,7 +176,7 @@ prepare_dependency_universe <- function(
       next
     }
 
-    blocker <- preparation_gate_blocker(package, results, universe)
+    blocker <- preparation_gate_blocker(package, results, blockers)
     if (!is.na(blocker)) {
       if (
         !identical(results[[package]]$outcome, "prepared") &&
@@ -205,6 +219,7 @@ prepare_dependency_universe <- function(
       changed <- length(installation$attempts) > 0L ||
         !identical(results[[package]], installation$result)
       results[[package]] <- installation$result
+      built[[package]] <- selection$artifact$sha256
       save_progress(changed)
       next
     }
@@ -299,6 +314,21 @@ prepare_dependency_universe <- function(
       timeout_seconds = timeout_seconds,
       verbose = verbose
     )
+    if (identical(preparation$result$outcome, "prepared")) {
+      sha <- preparation$binary_artifact$sha256
+      if (is.null(prior)) {
+        key <- binary_build_key(graph, package, built)
+        if (!is.na(key)) {
+          write_binary_receipt(
+            path_plan$data_root,
+            sha,
+            key,
+            source_acquisitions[[package]]
+          )
+        }
+      }
+      built[[package]] <- sha
+    }
     attempts <- preparation_gate_append_attempts(
       attempts,
       preparation$attempts
@@ -326,7 +356,11 @@ prepare_dependency_universe <- function(
   revdep_progress_phase(
     verbose,
     "Validating completed preparation",
-    validate_preparation_gate_record(gate, context)
+    validate_preparation_gate_record(
+      gate,
+      context,
+      execution_order = execution_order
+    )
   )
   gate
 }
@@ -382,7 +416,10 @@ preparation_gate_reusable_source <- function(preparation, path_plan) {
     )
 }
 
-validate_preparation_gate_context <- function(context) {
+validate_preparation_gate_context <- function(
+  context,
+  required = context$binary_reuse$requests$package
+) {
   validate_source_preparation_context_record(context)
   validate_source_acquisition_plan(
     context$source_plan,
@@ -391,7 +428,8 @@ validate_preparation_gate_context <- function(context) {
     context$snapshot,
     context$binary_reuse,
     context$lane,
-    context$path_plan
+    context$path_plan,
+    required
   )
   r_executable <- normalize_r_executable(context$r_executable)
   if (!identical(context$r_executable, r_executable)) {
@@ -416,23 +454,10 @@ preparation_dependency_steps <- function(universe, snapshot) {
     derive_preparation_requirements(universe)
   )
   packages <- requirements$package
-  edges <- preparation_required_dependency_edges(universe)
-  # Dependency preparation installs the released subject. Candidate-only subject
-  # requirements are prepared for comparison admission, not for that installation.
-  baseline <- revdep_plan_baseline(universe$runner_supplied, snapshot)
-  baseline_dependencies <- unlist(lapply(
-    stock_runner_recursive_fields(),
-    function(field) {
-      parse_stock_dependency_field(baseline[[field]][[1L]], field)
-    }
-  ))
-  edges <- edges[
-    edges$from_package != universe$runner_supplied |
-      edges$dependency %in% baseline_dependencies,
-    ,
-    drop = FALSE
-  ]
-  edges <- unique(edges[c("from_package", "dependency")])
+  edges <- installation_edges(
+    universe,
+    revdep_plan_baseline(universe$runner_supplied, snapshot)
+  )
   package_edges <- edges[
     edges$from_package %in%
       packages &
@@ -454,66 +479,50 @@ preparation_dependency_steps <- function(universe, snapshot) {
   ]
   priority <- stats::setNames(seq_along(ordinary_order), ordinary_order)
   priority[[runner_supplied]] <- 0L
-  remaining <- nodes
-  completed <- character()
-  while (length(remaining) > 0L) {
-    ready <- remaining[vapply(
-      remaining,
-      function(package) {
-        dependencies <- edges$dependency[edges$from_package == package]
-        all(dependencies %in% completed)
-      },
-      logical(1L)
-    )]
-    if (length(ready) == 0L) {
-      stop(
-        "Preparation dependency graph contains a cycle.",
-        call. = FALSE
-      )
-    }
-    ready <- ready[
-      order(priority[ready], ready, method = "radix")
-    ]
-    completed <- c(completed, ready[[1L]])
-    remaining <- setdiff(remaining, ready[[1L]])
-  }
-
-  completed
+  preparation_topological_order(nodes, edges, priority)
 }
 
-preparation_topological_order <- function(packages, edges) {
-  remaining <- packages
-  completed <- character()
-  while (length(remaining) > 0L) {
-    ready <- remaining[vapply(
-      remaining,
-      function(package) {
-        dependencies <- edges$dependency[edges$from_package == package]
-        all(dependencies %in% completed)
-      },
-      logical(1L)
-    )]
-    if (length(ready) == 0L) {
-      stop(
-        "Preparation dependency graph contains a cycle.",
-        call. = FALSE
-      )
+preparation_topological_order <- function(packages, edges, priority = NULL) {
+  # Ordinary order consumes a whole ready layer. Inserting the released
+  # subject instead consumes one ready node at a time in that original order.
+  parents <- match(edges$from_package, packages)
+  children <- match(edges$dependency, packages)
+  users <- split(parents, factor(children, levels = seq_along(packages)))
+  pending <- tabulate(parents, nbins = length(packages))
+  ready <- which(pending == 0L)
+  completed <- integer(length(packages))
+  count <- 0L
+  while (length(ready)) {
+    if (is.null(priority)) {
+      batch <- ready[order(packages[ready], method = "radix")]
+      ready <- integer()
+    } else {
+      next_index <- which.min(priority[packages[ready]])
+      batch <- ready[next_index]
+      ready <- ready[-next_index]
     }
-    ready <- sort(ready, method = "radix")
-    completed <- c(completed, ready)
-    remaining <- setdiff(remaining, ready)
+    completed[count + seq_along(batch)] <- batch
+    count <- count + length(batch)
+    for (node in batch) {
+      affected <- users[[node]]
+      pending[affected] <- pending[affected] - 1L
+      ready <- c(ready, affected[pending[affected] == 0L])
+    }
   }
-
-  completed
+  if (count != length(packages)) {
+    stop("Preparation dependency graph contains a cycle.", call. = FALSE)
+  }
+  packages[completed]
 }
 
-preparation_gate_blocker <- function(package, results, universe) {
-  result_packages <- names(results)
-  if (is.null(result_packages)) {
-    result_packages <- character()
-  }
+preparation_blocker_index <- function(universe) {
   edges <- preparation_required_dependency_edges(universe)
-  dependencies <- unique(edges$dependency[edges$from_package == package])
+  split(edges$dependency, edges$from_package)
+}
+
+preparation_gate_blocker <- function(package, results, blockers) {
+  result_packages <- names(results)
+  dependencies <- as.character(blockers[[package]])
   dependencies <- sort(
     intersect(dependencies, result_packages),
     method = "radix"
@@ -805,15 +814,26 @@ preparation_gate_append_attempts <- function(attempts, additions) {
   attempts
 }
 
-validate_preparation_gate <- function(gate, context) {
-  validate_preparation_gate_context(context)
-  validate_preparation_gate_record(gate, context)
+# Always check the complete saved report. Live files are needed only for the
+# packages this comparison can use, including dependencies of both subjects.
+validate_preparation_gate <- function(
+  gate,
+  context,
+  required = gate$report$results$package
+) {
+  validate_preparation_gate_context(context, required)
+  validate_preparation_gate_record(gate, context, required = required)
 }
 
 validate_preparation_gate_record <- function(
   gate,
   context,
-  require_hit_install_attempts = TRUE
+  require_hit_install_attempts = TRUE,
+  execution_order = preparation_dependency_order(
+    context$universe,
+    context$snapshot
+  ),
+  required = execution_order
 ) {
   validate_source_preparation_context_record(context)
   if (
@@ -832,16 +852,12 @@ validate_preparation_gate_record <- function(
   if (!is.list(gate) || !identical(names(gate), fields)) {
     stop("Preparation gate has an invalid structure.", call. = FALSE)
   }
-  validate_preparation_report(
+  validate_preparation_report_in_context(
     gate$report,
     context$universe,
     context$cohort,
     context$snapshot,
     context$lane
-  )
-  execution_order <- preparation_dependency_order(
-    context$universe,
-    context$snapshot
   )
   if (!identical(gate$execution_order, execution_order)) {
     stop("Preparation gate execution order is inconsistent.", call. = FALSE)
@@ -856,7 +872,8 @@ validate_preparation_gate_record <- function(
   ) {
     stop("Preparation gate source acquisitions are incomplete.", call. = FALSE)
   }
-  for (acquisition in gate$source_acquisitions) {
+  for (package in intersect(source_packages, required)) {
+    acquisition <- gate$source_acquisitions[[package]]
     validate_source_acquisition_record(
       acquisition,
       context$source_plan,
@@ -888,8 +905,8 @@ validate_preparation_gate_record <- function(
   ) {
     stop("Preparation gate source preparations are invalid.", call. = FALSE)
   }
-  for (preparation in preparations) {
-    validate_source_preparation_record(preparation, context)
+  for (package in intersect(preparation_names, required)) {
+    validate_source_preparation_record(preparations[[package]], context)
   }
   attempts <- preparation_gate_attempt_records(gate$report$attempts)
   validate_source_preparation_logs(attempts, context$path_plan)
@@ -1055,7 +1072,7 @@ preparation_gate_has_successful_hit_install <- function(
     dirname(report$attempts$stdout_path),
     "installation-library"
   )
-  cache_path <- preparation_gate_hit_cache_path(selection, context)
+  cache_path <- context$binary_reuse$cache_paths[[selection$package]]
   matching_command <- vapply(
     seq_len(nrow(report$attempts)),
     function(row) {
@@ -1086,6 +1103,24 @@ preparation_gate_has_successful_hit_install <- function(
   any(matching)
 }
 
+prepared_binary <- function(package, gate, context) {
+  prepared <- gate$source_preparations[[package]]
+  if (!is.null(prepared)) {
+    return(list(
+      artifact = prepared$binary_artifact,
+      path = prepared$binary_path
+    ))
+  }
+  selection <- context$binary_reuse$selections[[package]]
+  if (!identical(selection$status, "selected")) {
+    stop("Prepared binary is unavailable for ", package, ".", call. = FALSE)
+  }
+  list(
+    artifact = selection$artifact,
+    path = preparation_gate_hit_cache_path(selection, context)
+  )
+}
+
 preparation_gate_hit_cache_path <- function(selection, context) {
   cache_path <- context$binary_reuse$cache_paths[[selection$package]]
   validate_binary_cache_artifact(
@@ -1109,4 +1144,22 @@ preparation_gate_load_failure <- function(report, result) {
     return(preparation_gate_attempt_records(attempt)[[1L]])
   }
   NULL
+}
+
+installation_edges <- function(discovered, baseline) {
+  edges <- preparation_required_dependency_edges(discovered)
+  # Preparation installs the release. Candidate-only requirements are for check.
+  dependencies <- unlist(lapply(
+    stock_runner_recursive_fields(),
+    function(field) {
+      parse_stock_dependency_field(baseline[[field]][[1L]], field)
+    }
+  ))
+  edges <- edges[
+    edges$from_package != baseline$Package[[1L]] |
+      edges$dependency %in% dependencies,
+    c("from_package", "dependency"),
+    drop = FALSE
+  ]
+  unique(edges[edges$from_package != edges$dependency, , drop = FALSE])
 }

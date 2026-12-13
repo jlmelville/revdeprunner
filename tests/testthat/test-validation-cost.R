@@ -48,11 +48,27 @@ test_that("preparation bounds full-plan and context validation across resume", {
   ))
   plan_validations <- 0L
   context_admissions <- 0L
+  normalizations <- discoveries <- orders <- 0L
+  normalize <- revdeprunner:::normalize_snapshot_packages
+  discover <- revdeprunner:::discover_dependency_universe
+  steps <- revdeprunner:::preparation_dependency_steps
   validate_plan <- revdeprunner:::validate_public_revdep_plan
   validate_context <- revdeprunner:::validate_preparation_gate_context
   local_mocked_bindings(
     revdep_plan_package_database = function(repos) local$database,
     revdep_plan_cran_database = function() NULL,
+    normalize_snapshot_packages = function(...) {
+      normalizations <<- normalizations + 1L
+      normalize(...)
+    },
+    discover_dependency_universe = function(...) {
+      discoveries <<- discoveries + 1L
+      discover(...)
+    },
+    preparation_dependency_steps = function(...) {
+      orders <<- orders + 1L
+      steps(...)
+    },
     validate_public_revdep_plan = function(plan) {
       plan_validations <<- plan_validations + 1L
       validate_plan(plan)
@@ -68,6 +84,10 @@ test_that("preparation bounds full-plan and context validation across resume", {
   expect_identical(prepared$summary$state, "ready")
   expect_lte(plan_validations, 1L)
   expect_lte(context_admissions, 1L)
+  expect_lte(normalizations, 3L)
+  expect_lte(discoveries, 2L)
+  expect_identical(orders, 1L)
+  normalizations <- discoveries <- orders <- 0L
 
   plan_validations <- 0L
   context_admissions <- 0L
@@ -75,6 +95,10 @@ test_that("preparation bounds full-plan and context validation across resume", {
   expect_identical(resumed$evidence$checkpoint, prepared$evidence$checkpoint)
   expect_identical(plan_validations, 0L)
   expect_lte(context_admissions, 1L)
+  expect_lte(normalizations, 3L)
+  expect_lte(discoveries, 2L)
+  expect_identical(orders, 1L)
+  normalizations <- discoveries <- orders <- 0L
 
   plan_validations <- 0L
   context_admissions <- 0L
@@ -82,6 +106,9 @@ test_that("preparation bounds full-plan and context validation across resume", {
   expect_identical(supplied$summary$state, "ready")
   expect_lte(plan_validations, 1L)
   expect_lte(context_admissions, 1L)
+  expect_lte(normalizations, 3L)
+  expect_lte(discoveries, 2L)
+  expect_identical(orders, 1L)
 })
 
 test_that("the gate bounds complete source-plan validation", {
@@ -164,6 +191,6 @@ test_that("stock admission avoids repeating deep validation and runtime probes",
     process_timeout_seconds = 300L
   )
   expect_identical(result$state, "success")
-  expect_lte(length(validation_modes), 2L)
-  expect_false(any(validation_modes))
+  # Check staged archives once at handoff, including when resuming a workspace.
+  expect_identical(validation_modes, FALSE)
 })

@@ -28,6 +28,9 @@ for packages containing Fortran, a compiler compatible with your R installation.
 
 ## Quick start
 
+To try the workflow on a single deliberate failure, use the
+[two-package local example](https://jlmelville.github.io/revdeprunner/articles/configuration.html#try-a-comparison-with-two-local-packages).
+
 **1. Plan.** Preview which packages will be checked and how many need building.
 
 ```r
@@ -45,19 +48,28 @@ check packages. Use `plan$workload` to see which targets and dependency roots co
 largest overlapping workloads. Use `plan$requirements` to inspect the unique selected targets
 and dependencies that need preparation, including their system requirements.
 
-Once you've reviewed the targets and build estimates, save the plan.
+The dependency count in `plan$targets` excludes the target. The target row in `plan$workload`
+includes it. Check `plan$summary$baseline_repository` and `plan$summary$failed_indexes` before
+proceeding. If no targets were found, stop here.
+
+Save the plan outside the checkout so it won't change the candidate fingerprint.
 
 ```r
-saveRDS(plan, "revdep-plan.rds")
+history <- tools::R_user_dir("revdeprunner", "data")
+dir.create(history, recursive = TRUE, showWarnings = FALSE)
+saveRDS(plan, file.path(history, "revdep-plan.rds"))
 ```
 
 **2. Prepare.** Reload the saved plan to use the reviewed targets and repository snapshot.
-Preparation reuses cached binaries and builds the remaining packages.
+Automatic reuse requires a matching local build record for the binary, its source checksum
+and its hard dependencies. The first preparation after upgrading may rebuild packages.
+Supplying an external `cache` path explicitly trusts compatible binaries from that directory.
 
 ```r
 library(revdeprunner)
 
-plan <- readRDS("revdep-plan.rds")
+history <- tools::R_user_dir("revdeprunner", "data")
+plan <- readRDS(file.path(history, "revdep-plan.rds"))
 prepared <- revdep_prepare(plan, verbose = TRUE)
 
 prepared
@@ -90,12 +102,21 @@ if (nrow(prepared$problems) == 0L) {
 }
 ```
 
-`result` prints a summary; `result$results` lists each package's outcome: `unchanged`, `changed`,
-`incomplete`, or `not_checked`. Review added and removed errors, warnings, and notes in
+**Success means the stock comparison found no new problems among the requested pairs.**
+Both sides can still have an ERROR. Check `result$summary$shared_errors` and
+`result$summary$added_test_failures` even on success. A test that moved can appear at a new location.
+
+`result$results` lists each package as `unchanged`, `changed`, `incomplete`, or `not_checked`.
+Review added and removed errors, warnings, and notes in
 `result$changes` and differing testthat failure locations in `result$test_failures`.
 Use `result$diagnostics` to investigate incomplete checks before treating the run
 as complete. When per-side results are missing, diagnostics retain a bounded runner error excerpt
-alongside the process logs referenced in `result$evidence$logs`.
+alongside the process logs referenced in `result$evidence$logs`. Resolve relative log paths
+from `result$evidence$run_root`.
+
+Save a comparison outside the checkout with `saveRDS(result, file.path(history, "comparison.rds"))`.
+You can read it later with `readRDS()` even if the logs have been removed. Before sharing a result,
+review its local paths and any Makevars contents in `result$evidence$makevars`.
 
 ## Retrying
 
@@ -105,8 +126,8 @@ fixing a prerequisite, repeat `prepared <- revdep_prepare(plan)` to reuse comple
 Repeat `revdep_check(prepared)` with the same development checkout to resume unfinished targets and
 reuse completed comparisons, including changed results. After repairing a system library, use
 `revdep_check(prepared, repeat_checks = TRUE)` to repeat both sides of every comparison.
-For a paired retry of specific targets, pass their names in `retry_targets`. The original
-comparison keeps its own checkpoint.
+For a paired retry of specific targets, pass their names in `retry_targets`. The retry checks
+only the packages those pairs need and keeps a separate checkpoint.
 To refresh repository metadata and package versions, create a new plan and prepare it again.
 
 ## More options

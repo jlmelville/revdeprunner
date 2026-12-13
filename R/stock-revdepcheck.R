@@ -4,11 +4,13 @@ initialize_stock_revdepcheck <- function(
   baseline_source,
   exclude_targets = character(),
   source_archives = character(),
-  workspace = "stock-revdepcheck"
+  workspace = "stock-revdepcheck",
+  expected_candidate = NULL,
+  verbose = FALSE,
+  scope = NULL
 ) {
   require_supported_revdep_runner()
   require_stock_adapter_tools()
-  validate_preparation_gate(preparation_gate, context)
   require_prepared_stock_report(preparation_gate$report, context)
   r_executable <- normalize_r_executable(context$r_executable)
   selected_targets <- context$universe$targets
@@ -22,6 +24,14 @@ initialize_stock_revdepcheck <- function(
     drop = FALSE
   ]
   rownames(requested_targets) <- NULL
+  if (is.null(scope)) {
+    scope <- stock_comparison_scope(
+      preparation_gate$report,
+      context,
+      requested_targets$package
+    )
+  }
+  validate_preparation_gate(preparation_gate, context, scope$required)
   require_prepared_stock_targets(
     preparation_gate$report,
     requested_targets
@@ -41,6 +51,20 @@ initialize_stock_revdepcheck <- function(
     context$cohort$package
   )
 
+  if (
+    (!is.null(expected_candidate) &&
+      !identical(candidate, expected_candidate)) ||
+      !identical(
+        read_candidate_dependencies(paths$checkout),
+        context$universe$candidate_dependencies
+      )
+  ) {
+    stop(
+      "The checkout changed during comparison setup. Check dependencies and retry revdep_check().",
+      call. = FALSE
+    )
+  }
+
   cache_entries_before <- list.files(
     paths$cache,
     all.files = TRUE,
@@ -57,23 +81,22 @@ initialize_stock_revdepcheck <- function(
   ) {
     stop("Stock discovery unexpectedly operated on cache state.", call. = FALSE)
   }
-  seed_stock_subject_libraries(
-    preparation_gate$report,
-    context,
-    paths
-  )
+  seed_stock_subject_libraries(scope$subject, context, paths)
 
   binary_manifest <- seed_stock_binary_cache(
     preparation_gate,
     context,
-    paths$binary_contrib
+    paths$binary_contrib,
+    scope$required
   )
   source_manifest <- seed_stock_source_cache(
     preparation_gate,
     baseline,
     paths$source_contrib,
     context,
-    source_archives
+    source_archives,
+    scope$required,
+    verbose
   )
   repository_settings <- initialize_stock_empty_repositories(
     paths$empty_repos,

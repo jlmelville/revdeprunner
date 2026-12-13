@@ -19,6 +19,7 @@ Imports:
     cranlike,
     DBI,
     digest,
+    filelock,
     processx,
     rcmdcheck
 Suggests:
@@ -32,4 +33,4 @@ Remotes:
     r-lib/revdepcheck@fe363843c340191f56aaf03514af4301f2ccf5c1
 Config/testthat/edition: 3
 Config/Needs/website: pkgdown
-Config/roxygen2/version: 8.1.0
+Config/roxygen2/version: 8.1.1

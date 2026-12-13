@@ -1,38 +1,77 @@
-select_cached_binaries <- function(requests, observations, lane, path_plan) {
-  requests <- normalize_binary_reuse_requests(requests)
-  validate_compatibility_lane(lane)
-  validate_runtime_root_plan(path_plan)
-  observations <- normalize_cache_observations(observations, path_plan)
+# Resolve each package once in installation order. Planning reads the winners;
+# preparation binds those same decisions to paths in the managed workspace.
+select_cached_binaries <- function(
+  observations,
+  graph,
+  data_root,
+  trust_external
+) {
+  binaries <- observations[
+    observations$archive_type == "binary",
+    ,
+    drop = FALSE
+  ]
+  if (!nrow(binaries)) {
+    return(binaries)
+  }
 
-  selections <- lapply(seq_len(nrow(requests)), function(row) {
-    select_cached_binary(
-      observations,
-      requests$package[[row]],
-      requests$version[[row]],
-      lane,
-      path_plan
+  data_root <- normalizePath(
+    path.expand(data_root),
+    winslash = "/",
+    mustWork = FALSE
+  )
+  order <- preparation_topological_order(names(graph$versions), graph$edges)
+  built <- stats::setNames(rep(NA_character_, length(order)), order)
+  selected <- list()
+  by_package <- split(seq_len(nrow(binaries)), binaries$package)
+  for (package in order) {
+    key <- binary_build_key(graph, package, built)
+    if (identical(package, graph$subject)) {
+      built[[package]] <- key
+      next
+    }
+    rows <- by_package[[package]]
+    if (!length(rows)) {
+      next
+    }
+    candidates <- collect_cached_binary_candidates(
+      binaries[rows, , drop = FALSE],
+      package,
+      graph$versions[[package]],
+      graph$lane
     )
-  })
-  names(selections) <- requests$package
-  selections
+    eligible <- vapply(
+      seq_len(nrow(candidates)),
+      function(i) {
+        path <- file.path(
+          candidates$cache_root[[i]],
+          candidates$relative_path[[i]]
+        )
+        (trust_external && !path_is_within(data_root, path)) ||
+          matches_binary_receipt(
+            data_root,
+            candidates$sha256[[i]],
+            key,
+            graph$checksums[[package]]
+          )
+      },
+      logical(1L)
+    )
+    if (!any(eligible)) {
+      next
+    }
+    winner <- preferred_cached_binary(candidates[eligible, , drop = FALSE])
+    selected[[package]] <- winner
+    built[[package]] <- winner$sha256[[1L]]
+  }
+  if (!length(selected)) {
+    return(binaries[0, , drop = FALSE])
+  }
+  do.call(rbind, unname(selected))
 }
 
-select_cached_binary <- function(
-  observations,
-  package,
-  version,
-  lane,
-  path_plan
-) {
-  package <- validate_package_name(package)
-  version <- validate_package_version(version)
-  candidates <- collect_cached_binary_candidates(
-    observations,
-    package,
-    version,
-    lane
-  )
-  if (nrow(candidates) == 0L) {
+bind_cached_binary <- function(selected, package, version, lane, path_plan) {
+  if (!nrow(selected)) {
     return(new_cached_binary_selection(
       status = "missing",
       package = package,
@@ -40,25 +79,6 @@ select_cached_binary <- function(
       lane = lane
     ))
   }
-
-  selected_priority <- min(candidates$priority)
-  candidates <- candidates[
-    candidates$priority == selected_priority,
-    ,
-    drop = FALSE
-  ]
-  if (length(unique(candidates$sha256)) != 1L) {
-    stop(
-      "The selected cache priority contains conflicting artifact hashes.",
-      call. = FALSE
-    )
-  }
-  candidates <- candidates[
-    order(candidates$relative_path, method = "radix"),
-    ,
-    drop = FALSE
-  ]
-  selected <- candidates[1L, , drop = FALSE]
   source_path <- cached_selection_source_path(selected, path_plan)
   artifact <- new_artifact_identity(
     package = package,
@@ -79,6 +99,27 @@ select_cached_binary <- function(
     source_path = source_path,
     priority = selected$priority[[1L]]
   )
+}
+
+preferred_cached_binary <- function(candidates) {
+  selected_priority <- min(candidates$priority)
+  candidates <- candidates[
+    candidates$priority == selected_priority,
+    ,
+    drop = FALSE
+  ]
+  if (length(unique(candidates$sha256)) != 1L) {
+    stop(
+      "The selected cache priority contains conflicting artifact hashes.",
+      call. = FALSE
+    )
+  }
+  candidates <- candidates[
+    order(candidates$relative_path, method = "radix"),
+    ,
+    drop = FALSE
+  ]
+  candidates[1L, , drop = FALSE]
 }
 
 normalize_cache_observations <- function(observations, path_plan) {
