@@ -240,16 +240,17 @@ validate_stock_result_evidence <- function(result) {
   validate_stock_changes(result$changes, result$results)
   failures <- result$test_failures
   rows <- result$results
-  shared <- rows$package[which(
-    rows$old_status == "ERROR" & rows$new_status == "ERROR"
-  )]
+  complete <- rows$outcome %in% c("changed", "unchanged")
+  added <- rows$package[which(complete & rows$new_status == "ERROR")]
+  removed <- rows$package[which(complete & rows$old_status == "ERROR")]
   if (
     !is.null(failures) &&
       (!is.data.frame(failures) ||
         !identical(names(failures), names(empty_test_failures())) ||
         any(!vapply(failures, is.character, logical(1L))) ||
         anyNA(failures) ||
-        any(!failures$package %in% shared) ||
+        any(failures$change == "added" & !failures$package %in% added) ||
+        any(failures$change == "removed" & !failures$package %in% removed) ||
         any(!failures$change %in% c("added", "removed")))
   ) {
     stop("Saved test failure locations are inconsistent.", call. = FALSE)

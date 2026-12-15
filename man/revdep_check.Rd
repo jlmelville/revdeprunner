@@ -49,8 +49,10 @@ Use \code{verbose = TRUE} to see matching observations below that threshold.}
 \value{
 A \code{revdep_result} object with \code{summary}, \code{results}, \code{changes}, \code{diagnostics},
 \code{test_failures}, \code{timings}, the frozen \code{plan}, and advanced \code{evidence}.
-When both sides have an ERROR and recognizable testthat failures,
-\code{test_failures} lists added or removed locations and both failure logs.
+\code{test_failures} lists added or removed testthat locations and paths
+to both test logs. A completed pair needs recognizable failure headers
+on one side and either recognizable failures or a recorded testthat
+pass on the other. Missing test output leaves the pair out of this table.
 Stock determines the comparison outcome. \code{timings} records observed
 seconds and available stock library inventory paths per target and side.
 \code{summary$shared_errors} counts pairs with ERROR on both sides and

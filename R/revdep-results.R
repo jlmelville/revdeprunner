@@ -170,13 +170,16 @@ print.revdep_result <- function(x, ...) {
   ))
   if (isTRUE(summary$shared_errors > 0L)) {
     cat(sprintf(
-      "Pairs with ERROR on both sides: %d. Added test failure locations: %d. Review test_failures.\n",
-      summary$shared_errors,
-      summary$added_test_failures
+      "Pairs with ERROR on both sides: %d.\n",
+      summary$shared_errors
     ))
   }
   if (NROW(x$test_failures) > 0L) {
-    cat("Changed test failure locations (see test_failures for both logs):\n")
+    cat(sprintf(
+      "Test failure locations: %d added, %d removed. See test_failures for both logs.\n",
+      summary$added_test_failures,
+      sum(x$test_failures$change == "removed")
+    ))
     print(
       x$test_failures[c("package", "change", "location")],
       row.names = FALSE

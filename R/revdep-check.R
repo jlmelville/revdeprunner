@@ -31,8 +31,10 @@
 #'
 #' @return A `revdep_result` object with `summary`, `results`, `changes`, `diagnostics`,
 #'   `test_failures`, `timings`, the frozen `plan`, and advanced `evidence`.
-#'   When both sides have an ERROR and recognizable testthat failures,
-#'   `test_failures` lists added or removed locations and both failure logs.
+#'   `test_failures` lists added or removed testthat locations and paths
+#'   to both test logs. A completed pair needs recognizable failure headers
+#'   on one side and either recognizable failures or a recorded testthat
+#'   pass on the other. Missing test output leaves the pair out of this table.
 #'   Stock determines the comparison outcome. `timings` records observed
 #'   seconds and available stock library inventory paths per target and side.
 #'   `summary$shared_errors` counts pairs with ERROR on both sides and

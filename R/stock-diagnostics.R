@@ -390,34 +390,53 @@ empty_test_failures <- function() {
   )
 }
 
+# A completed check can still lack a testthat run. Only a recorded pass
+# establishes an empty set of failure locations.
+stock_test_report <- function(check, status) {
+  if (identical(status, "ERROR")) {
+    locations <- stock_test_failure_locations(check$test_fail[["testthat"]])
+    if (length(locations)) {
+      return(list(locations = locations, log = "testthat.Rout.fail"))
+    }
+  } else if (isTRUE(nzchar(check$test_output[["testthat"]], keepNA = TRUE))) {
+    return(list(locations = character(), log = "testthat.Rout"))
+  }
+  NULL
+}
+
 stock_test_failure_changes <- function(comparisons, results, checks) {
-  shared <- which(results$old_status == "ERROR" & results$new_status == "ERROR")
-  rows <- lapply(results$package[shared], function(package) {
+  pairs <- which(
+    results$outcome %in%
+      c("changed", "unchanged") &
+      (results$old_status == "ERROR" | results$new_status == "ERROR")
+  )
+  rows <- lapply(pairs, function(i) {
+    package <- results$package[[i]]
     comparison <- comparisons[[package]]
-    old <- stock_check_side(comparison, "old")
-    new <- stock_check_side(comparison, "new")
-    before <- stock_test_failure_locations(old$test_fail[["testthat"]])
-    after <- stock_test_failure_locations(new$test_fail[["testthat"]])
-    # Compare recognizable failure reports from both sides. A missing report
-    # gives no evidence that the other side gained or lost an assertion.
-    if (!length(before) || !length(after)) {
+    old <- stock_test_report(
+      stock_check_side(comparison, "old"),
+      results$old_status[[i]]
+    )
+    new <- stock_test_report(
+      stock_check_side(comparison, "new"),
+      results$new_status[[i]]
+    )
+    if (is.null(old) || is.null(new)) {
       return(NULL)
     }
+    before <- old$locations
+    after <- new$locations
     added <- setdiff(after, before)
     removed <- setdiff(before, after)
     locations <- c(added, removed)
     if (length(locations)) {
-      log <- file.path(
-        paste0(package, ".Rcheck"),
-        "tests",
-        "testthat.Rout.fail"
-      )
+      tests <- file.path(paste0(package, ".Rcheck"), "tests")
       data.frame(
         package = package,
         change = rep(c("added", "removed"), c(length(added), length(removed))),
         location = locations,
-        old_log = file.path(checks, package, "old", log),
-        new_log = file.path(checks, package, "new", log)
+        old_log = file.path(checks, package, "old", tests, old$log),
+        new_log = file.path(checks, package, "new", tests, new$log)
       )
     }
   })

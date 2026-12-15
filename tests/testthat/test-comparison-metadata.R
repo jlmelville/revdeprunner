@@ -56,6 +56,7 @@ test_that("shared test errors report removed locations and keep both log paths",
   details <- list(Pkg = list(old = list(old), new = new))
   results <- data.frame(
     package = "Pkg",
+    outcome = "unchanged",
     old_status = "ERROR",
     new_status = "ERROR"
   )
@@ -112,4 +113,54 @@ test_that("budget guidance counts only version-matched pending sides", {
     revdep_check(NULL, prior_timings = rbind(timings, timings)),
     "prior_timings"
   )
+})
+
+test_that("test locations compare recorded passes with failures in either direction", {
+  pass <- structure(
+    list(test_output = list(testthat = "[ FAIL 0 | PASS 2 ]")),
+    class = "rcmdcheck"
+  )
+  fail <- structure(
+    list(
+      test_fail = list(
+        testthat = paste(
+          "── Failure ('test_neighbors.R:665:3'): correlation",
+          "── Error ('test_neighbors.R:731:3'): parallel correlation",
+          sep = "\n"
+        )
+      )
+    ),
+    class = "rcmdcheck"
+  )
+  changes <- function(old, new, before, after, outcome = "changed") {
+    revdeprunner:::stock_test_failure_changes(
+      list(Target = list(old = old, new = new)),
+      data.frame(
+        package = "Target",
+        outcome = outcome,
+        old_status = before,
+        new_status = after
+      ),
+      "checks"
+    )
+  }
+  added <- changes(pass, fail, "OK", "ERROR")
+  expect_identical(added$change, rep("added", 2L))
+  expect_identical(
+    added$location,
+    c("test_neighbors.R:665:3", "test_neighbors.R:731:3")
+  )
+  expect_identical(unique(basename(added$old_log)), "testthat.Rout")
+  expect_identical(unique(basename(added$new_log)), "testthat.Rout.fail")
+  removed <- changes(fail, pass, "ERROR", "WARNING", "unchanged")
+  expect_identical(removed$change, rep("removed", 2L))
+  expect_identical(removed$location, added$location)
+  expect_identical(unique(basename(removed$new_log)), "testthat.Rout")
+  expect_equal(nrow(changes(NULL, fail, "OK", "ERROR")), 0L)
+  expect_equal(nrow(changes(pass, fail, "OK", "ERROR", "incomplete")), 0L)
+  unknown <- structure(
+    list(test_fail = list(testthat = "Execution halted")),
+    class = "rcmdcheck"
+  )
+  expect_equal(nrow(changes(unknown, fail, "ERROR", "ERROR")), 0L)
 })
