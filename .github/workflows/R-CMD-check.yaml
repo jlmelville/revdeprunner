@@ -24,11 +24,14 @@ jobs:
       matrix:
         config:
           - { os: ubuntu-latest, r: "release" }
-          - { os: ubuntu-latest, r: "oldrel-1" }
-          - { os: ubuntu-latest, r: "devel", http-user-agent: "release" }
-          # Explicit labels keep both Mac architectures covered as latest moves.
           - { os: macos-15, r: "release", arch: "aarch64" }
-          - { os: macos-15-intel, r: "release", arch: "x86_64" }
+        # Manual runs also check R compatibility and Intel macOS binaries.
+        include: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[
+            {"config": {"os": "ubuntu-latest", "r": "oldrel-1"}},
+            {"config": {"os": "ubuntu-latest", "r": "devel", "http-user-agent": "release"}},
+            {"config": {"os": "macos-15-intel", "r": "release", "arch": "x86_64"}}
+          ]' || '[]') }}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}

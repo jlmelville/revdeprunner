@@ -162,6 +162,20 @@ test_that("stock revdepcheck consumes exact prepared artifacts", {
   )
   writeBin(original, corrupt_path)
 
+  # Observe validation on this comparison without running a second worker.
+  validate_initialization <- revdeprunner:::validate_stock_revdepcheck_initialization
+  validation_modes <- logical()
+  local_mocked_bindings(
+    validate_stock_revdepcheck_initialization = function(
+      initialization,
+      context,
+      require_pre_worker = TRUE
+    ) {
+      validation_modes <<- c(validation_modes, require_pre_worker)
+      validate_initialization(initialization, context, require_pre_worker)
+    },
+    .package = "revdeprunner"
+  )
   initialization <- testthat::with_mocked_bindings(
     revdeprunner:::initialize_stock_revdepcheck(
       fixture$gate,
@@ -177,6 +191,7 @@ test_that("stock revdepcheck consumes exact prepared artifacts", {
     .package = "revdeprunner"
   )
   expect_length(source_downloads, 0L)
+  expect_length(validation_modes, 0L)
   checkpoint <- file.path(fixture$root, "stock-initialization.rds")
   saveRDS(initialization, checkpoint)
   initialization <- readRDS(checkpoint)
@@ -289,12 +304,25 @@ test_that("stock revdepcheck consumes exact prepared artifacts", {
     runtime$tempdir
   ))
   expect_identical(runtime$provenance, initialization$provenance)
-  expect_invisible(
+  expect_invisible(testthat::with_mocked_bindings(
     revdeprunner:::validate_stock_revdepcheck_initialization(
       initialization,
       context
-    )
-  )
+    ),
+    validate_preparation_gate = function(...) {
+      stop("deep gate validation was repeated", call. = FALSE)
+    },
+    validate_preparation_report = function(...) {
+      stop("deep report validation was repeated", call. = FALSE)
+    },
+    validate_baseline_source = function(...) {
+      stop("deep baseline validation was repeated", call. = FALSE)
+    },
+    observe_stock_runtime = function(...) {
+      stop("stock runtime probe was repeated", call. = FALSE)
+    },
+    .package = "revdeprunner"
+  ))
   incomplete_process <- list(
     command = "fixture stock comparison",
     started_at = "2026-08-30T12:00:00.000000Z",
@@ -320,6 +348,8 @@ test_that("stock revdepcheck consumes exact prepared artifacts", {
     process_timeout_seconds = 300L
   )
 
+  # One explicit pre-worker check above, then one archive check at handoff.
+  expect_identical(validation_modes, c(TRUE, FALSE))
   expect_identical(result$state, "success")
   expect_identical(
     result$results$outcome,
