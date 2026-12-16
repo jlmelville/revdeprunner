@@ -197,12 +197,16 @@ notes. These details are saved with the result and remain inspectable
 after comparison logs are removed. An `unchanged` outcome means stock
 found no new problems; it can still have removed problems in `changes`.
 
-For shared ERRORs, inspect `result$test_failures`. When both
-`testthat.Rout.fail` reports contain recognizable testthat failure
-headers, this table lists added or removed source locations with paths
-to both logs. A location can merit review even when stock reports
-`unchanged`. The table survives checkpoint reuse. Keep the run directory
-to open the underlying logs.
+Inspect `result$test_failures` for added and removed testthat locations.
+The runner compares recognizable failure headers with the other side’s
+passing test log or recognizable failures. If either report is missing,
+the pair contributes no locations. Review `result$changes` as well. When
+both checks fail, locations can change even if stock reports
+`unchanged`.
+
+The table survives checkpoint reuse. Keep the run directory to open the
+logs. To refresh an older result that only compared shared errors, use a
+named retry or `repeat_checks = TRUE`.
 
 After repairing an external library or compiler setting, retry just the
 affected packages.

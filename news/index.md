@@ -26,9 +26,9 @@
   Bioconductor target repositories. Plans report the repository
   supplying each target.
 
-- Shared ERRORs report differing testthat failure locations and both log
-  paths in `result$test_failures`, alongside the stock comparison
-  outcome.
+- `result$test_failures` reports changed testthat locations and both log
+  paths when one side passes and the other fails, as well as when both
+  fail. Existing checkpoints retain their original diagnostics.
 
 - `revdep_check(retry_targets = ...)` retries named pairs in their own
   checkpoint. Results link per-side library inventories and record

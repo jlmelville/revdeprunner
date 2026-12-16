@@ -123,7 +123,9 @@ even on success. A test that moved can appear at a new location.
 `result$results` lists each package as `unchanged`, `changed`,
 `incomplete`, or `not_checked`. Review added and removed errors,
 warnings, and notes in `result$changes` and differing testthat failure
-locations in `result$test_failures`. Use `result$diagnostics` to
+locations in `result$test_failures`. A passing test log on one side lets
+the runner identify failures on the other. Missing reports can leave the
+table empty even when a check failed. Use `result$diagnostics` to
 investigate incomplete checks before treating the run as complete. When
 per-side results are missing, diagnostics retain a bounded runner error
 excerpt alongside the process logs referenced in `result$evidence$logs`.

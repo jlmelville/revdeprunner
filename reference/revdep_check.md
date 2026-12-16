@@ -72,21 +72,24 @@ revdep_check(
 
 A `revdep_result` object with `summary`, `results`, `changes`,
 `diagnostics`, `test_failures`, `timings`, the frozen `plan`, and
-advanced `evidence`. When both sides have an ERROR and recognizable
-testthat failures, `test_failures` lists added or removed locations and
-both failure logs. Stock determines the comparison outcome. `timings`
-records observed seconds and available stock library inventory paths per
-target and side. `summary$shared_errors` counts pairs with ERROR on both
-sides and `summary$added_test_failures` counts added test failure
-locations. Review these even on success. A location can change when a
-test moves. `evidence$candidate_id` identifies the compared checkout.
-Resolve relative paths in `evidence$logs` against `evidence$run_root`.
-`summary$elapsed_seconds` measures the stock comparison adapter,
-excluding stock initialization. `changes` is a data frame with
-`package`, `severity` (`error`, `warning`, `note`), `change` (`added`,
-`removed`), and `message`, using stock's normalized comparison. These
-details persist in the saved result. Stock calls a pair `unchanged` when
-it has no new problems, so it may still have removed problems.
+advanced `evidence`. `test_failures` lists added or removed testthat
+locations and paths to both test logs. A completed pair needs
+recognizable failure headers on one side and either recognizable
+failures or a recorded testthat pass on the other. Missing test output
+leaves the pair out of this table. Stock determines the comparison
+outcome. `timings` records observed seconds and available stock library
+inventory paths per target and side. `summary$shared_errors` counts
+pairs with ERROR on both sides and `summary$added_test_failures` counts
+added test failure locations. Review these even on success. A location
+can change when a test moves. `evidence$candidate_id` identifies the
+compared checkout. Resolve relative paths in `evidence$logs` against
+`evidence$run_root`. `summary$elapsed_seconds` measures the stock
+comparison adapter, excluding stock initialization. `changes` is a data
+frame with `package`, `severity` (`error`, `warning`, `note`), `change`
+(`added`, `removed`), and `message`, using stock's normalized
+comparison. These details persist in the saved result. Stock calls a
+pair `unchanged` when it has no new problems, so it may still have
+removed problems.
 
 ## Details
 

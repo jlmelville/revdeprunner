@@ -233,12 +233,15 @@ warnings, and notes. These details are saved with the result and remain
 inspectable after comparison logs are removed. An <code>unchanged</code>
 outcome means stock found no new problems; it can still have removed
 problems in <code>changes</code>.</p>
-<p>For shared ERRORs, inspect <code>result$test_failures</code>. When
-both <code>testthat.Rout.fail</code> reports contain recognizable
-testthat failure headers, this table lists added or removed source
-locations with paths to both logs. A location can merit review even when
-stock reports <code>unchanged</code>. The table survives checkpoint
-reuse. Keep the run directory to open the underlying logs.</p>
+<p>Inspect <code>result$test_failures</code> for added and removed
+testthat locations. The runner compares recognizable failure headers
+with the other side’s passing test log or recognizable failures. If
+either report is missing, the pair contributes no locations. Review
+<code>result$changes</code> as well. When both checks fail, locations
+can change even if stock reports <code>unchanged</code>.</p>
+<p>The table survives checkpoint reuse. Keep the run directory to open
+the logs. To refresh an older result that only compared shared errors,
+use a named retry or <code>repeat_checks = TRUE</code>.</p>
 <p>After repairing an external library or compiler setting, retry just
 the affected packages.</p>
 <div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">

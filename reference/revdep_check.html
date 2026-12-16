@@ -109,8 +109,10 @@ Use <code>verbose = TRUE</code> to see matching observations below that threshol
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>A <code>revdep_result</code> object with <code>summary</code>, <code>results</code>, <code>changes</code>, <code>diagnostics</code>,
 <code>test_failures</code>, <code>timings</code>, the frozen <code>plan</code>, and advanced <code>evidence</code>.
-When both sides have an ERROR and recognizable testthat failures,
-<code>test_failures</code> lists added or removed locations and both failure logs.
+<code>test_failures</code> lists added or removed testthat locations and paths
+to both test logs. A completed pair needs recognizable failure headers
+on one side and either recognizable failures or a recorded testthat
+pass on the other. Missing test output leaves the pair out of this table.
 Stock determines the comparison outcome. <code>timings</code> records observed
 seconds and available stock library inventory paths per target and side.
 <code>summary$shared_errors</code> counts pairs with ERROR on both sides and

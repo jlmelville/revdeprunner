@@ -39,7 +39,7 @@
 <li><p>Comparisons detect changes to which files you can execute and verify copied checkouts and staged archives. A second writer to the same workspace stops before recovery. Named retries limit library restoration, namespace checks and archive staging to the packages needed for the requested pairs.</p></li>
 <li><p>Results identify the candidate and log root, and count shared errors and added test failure locations.</p></li>
 <li><p>Use <code>target_repos</code> in planning or preparation to include named Bioconductor target repositories. Plans report the repository supplying each target.</p></li>
-<li><p>Shared ERRORs report differing testthat failure locations and both log paths in <code>result$test_failures</code>, alongside the stock comparison outcome.</p></li>
+<li><p><code>result$test_failures</code> reports changed testthat locations and both log paths when one side passes and the other fails, as well as when both fail. Existing checkpoints retain their original diagnostics.</p></li>
 <li><p><code>revdep_check(retry_targets = ...)</code> retries named pairs in their own checkpoint. Results link per-side library inventories and record explicit user Makevars overrides.</p></li>
 <li><p>Comparisons report side durations and accept <code>prior_timings</code> to flag a tight one-worker budget.</p></li>
 <li><p><code><a href="../reference/revdep_plan.html">revdep_plan()</a></code> and <code><a href="../reference/revdep_prepare.html">revdep_prepare()</a></code> accept <code>recursive_packages</code> with <code>recursive = TRUE</code> to check all direct reverse dependencies plus the named recursive-only packages across snapshots.</p></li>
