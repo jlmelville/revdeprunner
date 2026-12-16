@@ -26,7 +26,7 @@ Suggests:
     callr,
     crancache,
     revdepcheck,
-    testthat (>= 3.0.0),
+    testthat (>= 3.2.1),
     withr
 Remotes:
     r-lib/crancache@fc51e313db93780b1efd870f1b6bd3b638c909d3,
