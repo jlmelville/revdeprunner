@@ -38,11 +38,16 @@ jobs:
           needs: coverage
 
       - name: Calculate test coverage
+        env:
+          REVDEPRUNNER_TEST_TIMINGS: ${{ runner.temp }}/test-timings.csv
         run: |
           coverage <- covr::package_coverage(type = "tests", quiet = FALSE)
           print(coverage)
           covr::to_cobertura(coverage, filename = "cobertura.xml")
         shell: Rscript {0}
+
+      - name: Report test timings
+        run: Rscript --vanilla scripts/report-test-timings.R
 
       - name: Upload coverage to Codecov
         if: github.event_name == 'push' && github.actor != 'dependabot[bot]'

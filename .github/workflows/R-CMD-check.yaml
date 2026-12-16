@@ -77,5 +77,10 @@ jobs:
           print(.Platform$pkgType)
 
       - uses: r-lib/actions/check-r-package@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        env:
+          REVDEPRUNNER_TEST_TIMINGS: ${{ runner.temp }}/test-timings.csv
         with:
           args: 'c("--no-manual")'
+
+      - name: Report test timings
+        run: Rscript --vanilla scripts/report-test-timings.R
