@@ -34,7 +34,11 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="0.0.0.9000" id="revdeprunner-0009000">revdeprunner 0.0.0.9000<a class="anchor" aria-label="anchor" href="#revdeprunner-0009000"></a></h2>
-<ul><li><p><strong>Recreate saved plans and preparations after upgrading.</strong> Earlier checkpoints remain on disk. Automatic binary reuse now requires matching build inputs, including hard dependencies. Explicitly supplied external cache directories are trusted. Different source archives for the same version can coexist.</p></li>
+<ul><li><p><code><a href="../reference/revdep_cache_audit.html">revdep_cache_audit()</a></code> measures storage, identifies duplicate package archives and older versions, and shows references from saved work. It leaves files in place.</p></li>
+<li><p><code><a href="../reference/revdep_cache_prune.html">revdep_cache_prune()</a></code> previews removal of duplicate temporary archives. Explicit removal with <code>dry_run = FALSE</code> rechecks both copies and saved references before deleting files.</p></li>
+<li><p><code><a href="../reference/revdep_cache_prune_sources.html">revdep_cache_prune_sources()</a></code> previews cleanup of whole private source repositories. It checks each retained copy and replaces the indexes when removal is requested.</p></li>
+<li><p>Archive inspection now accepts tar symlinks whose headers record the size of the target, as found in some <code>Rhtslib</code> binaries.</p></li>
+<li><p><strong>Recreate saved plans and preparations after upgrading.</strong> Earlier checkpoints remain on disk. Automatic binary reuse now requires matching build inputs, including hard dependencies. Explicitly supplied external cache directories are trusted. Different source archives for the same version can coexist.</p></li>
 <li><p>Planning stops if a target repository index is unavailable, reports dependency-only outages and follows the selected release when repositories disagree. Preparation explains an empty cohort and rejects inconsistent plan details.</p></li>
 <li><p>Comparisons detect changes to which files you can execute and verify copied checkouts and staged archives. A second writer to the same workspace stops before recovery. Named retries limit library restoration, namespace checks and archive staging to the packages needed for the requested pairs.</p></li>
 <li><p>Results identify the candidate and log root, and count shared errors and added test failure locations.</p></li>

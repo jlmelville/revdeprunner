@@ -2,6 +2,23 @@
 
 ## revdeprunner 0.0.0.9000
 
+- [`revdep_cache_audit()`](https://jlmelville.github.io/revdeprunner/reference/revdep_cache_audit.md)
+  measures storage, identifies duplicate package archives and older
+  versions, and shows references from saved work. It leaves files in
+  place.
+
+- [`revdep_cache_prune()`](https://jlmelville.github.io/revdeprunner/reference/revdep_cache_prune.md)
+  previews removal of duplicate temporary archives. Explicit removal
+  with `dry_run = FALSE` rechecks both copies and saved references
+  before deleting files.
+
+- [`revdep_cache_prune_sources()`](https://jlmelville.github.io/revdeprunner/reference/revdep_cache_prune_sources.md)
+  previews cleanup of whole private source repositories. It checks each
+  retained copy and replaces the indexes when removal is requested.
+
+- Archive inspection now accepts tar symlinks whose headers record the
+  size of the target, as found in some `Rhtslib` binaries.
+
 - **Recreate saved plans and preparations after upgrading.** Earlier
   checkpoints remain on disk. Automatic binary reuse now requires
   matching build inputs, including hard dependencies. Explicitly
