@@ -20,11 +20,14 @@ Imports:
     DBI,
     digest,
     filelock,
+    fs,
+    parallel,
     processx,
     rcmdcheck
 Suggests:
     callr,
     crancache,
+    pkgload,
     revdepcheck,
     testthat (>= 3.2.1),
     withr

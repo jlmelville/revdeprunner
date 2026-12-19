@@ -221,18 +221,22 @@ collect_cached_binary_candidates <- function(
   if (nrow(observations) == 0L) {
     return(observations)
   }
-  r_major_minor <- built_r_major_minor(observations$built)
-  selected <- observations$status == "ok" &
-    observations$archive_type == "binary" &
+  selected <- compatible_cache_binaries(observations, lane) &
     !is.na(observations$package) &
     observations$package == package &
     !is.na(observations$version) &
-    observations$version == version &
+    observations$version == version
+  observations[selected, , drop = FALSE]
+}
+
+compatible_cache_binaries <- function(observations, lane) {
+  r_major_minor <- built_r_major_minor(observations$built)
+  observations$status == "ok" &
+    observations$archive_type == "binary" &
     !is.na(r_major_minor) &
     r_major_minor == lane$r_major_minor &
     !is.na(observations$platform) &
     observations$platform == lane$r_platform
-  observations[selected, , drop = FALSE]
 }
 
 cached_selection_source_path <- function(selected, path_plan) {

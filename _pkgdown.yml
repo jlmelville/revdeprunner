@@ -19,6 +19,11 @@ reference:
   - revdep_plan
   - revdep_prepare
   - revdep_check
+- title: Inspect and maintain storage
+  contents:
+  - revdep_cache_audit
+  - revdep_cache_prune
+  - revdep_cache_prune_sources
 - title: Package overview
   contents:
   - revdeprunner-package

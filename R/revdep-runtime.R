@@ -33,7 +33,7 @@ require_supported_revdep_runner <- function(
   invisible(NULL)
 }
 
-revdep_runtime_storage <- function() {
+revdep_storage_paths <- function() {
   data <- Sys.getenv(
     "REVDEP_RUNNER_DATA",
     unset = tools::R_user_dir("revdeprunner", "data")
@@ -42,9 +42,14 @@ revdep_runtime_storage <- function() {
     "REVDEP_RUNNER_RUNS",
     unset = tools::R_user_dir("revdeprunner", "cache")
   )
+  list(data = data, runs = runs)
+}
+
+revdep_runtime_storage <- function() {
+  paths <- revdep_storage_paths()
   list(
-    data = ensure_revdep_directory(data, "durable data root"),
-    runs = ensure_revdep_directory(runs, "run-state root")
+    data = ensure_revdep_directory(paths$data, "durable data root"),
+    runs = ensure_revdep_directory(paths$runs, "run-state root")
   )
 }
 

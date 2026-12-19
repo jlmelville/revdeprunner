@@ -1,8 +1,9 @@
 # Architecture
 
 `revdeprunner` freezes a dependency plan, prepares reusable binaries, and compares reverse
-dependencies against released and development versions of a package. The public operations are
-`revdep_plan()`, `revdep_prepare()`, and `revdep_check()`.
+dependencies against released and development versions of a package. A separate read-only audit
+reports storage use and references from saved work. Both pruning operations recheck duplicates
+and preview removal by default.
 
 This guide locates changes and explains the boundaries they must preserve. R files share one
 namespace: the divisions below express responsibility, not enforced module isolation.
@@ -14,6 +15,9 @@ namespace: the divisions below express responsibility, not enforced module isola
 | Plan | [revdep-plan.R](https://github.com/jlmelville/revdeprunner/blob/main/R/revdep-plan.R) | Read package and repository metadata; freeze versions; discover targets and dependencies; estimate cache reuse; explain overlapping target and dependency-root workloads. |
 | Prepare | [revdep-prepare.R](https://github.com/jlmelville/revdeprunner/blob/main/R/revdep-prepare.R) | Admit a supplied plan or create one; read or create preparation state; acquire the baseline; prepare dependencies; check namespace loadability; save progress. |
 | Check | [revdep-check.R](https://github.com/jlmelville/revdeprunner/blob/main/R/revdep-check.R) | Read saved preparation; admit its report; restore libraries and check loadability; identify candidate contents; reuse or resume a comparison through the stock adapter. |
+| Audit | [cache-audit.R](https://github.com/jlmelville/revdeprunner/blob/main/R/cache-audit.R) | Compare versions and binary compatibility, group matching archives and report storage without admitting saved state or modifying caches. |
+| Prune | [cache-prune.R](https://github.com/jlmelville/revdeprunner/blob/main/R/cache-prune.R) | Recheck the audited pairs and saved references using the audit's duplicate rules. Remove only eligible temporary files when explicitly requested. |
+| Retire sources | [cache-prune-sources.R](https://github.com/jlmelville/revdeprunner/blob/main/R/cache-prune-sources.R) | Check complete private repositories and retained copies. Replace each selected repository with validated empty indexes before removing its archives. |
 
 Preparation's **context** holds the frozen snapshot, cohort, dependency universe, source plan, cache
 selection, compatibility lane, paths, and R executable. Its **gate** holds accumulated acquisitions,
@@ -23,6 +27,7 @@ builds, attempts, and package outcomes. The context describes the work; the gate
 
 | Responsibility | Files | Reason for the division |
 | --- | --- | --- |
+| Audit evidence | [cache-inventory.R](https://github.com/jlmelville/revdeprunner/blob/main/R/cache-inventory.R), [cache-references.R](https://github.com/jlmelville/revdeprunner/blob/main/R/cache-references.R) | Inventory counts regular files and verifies archive contents. Reference discovery reads saved locations without traversing them or invoking recovery. |
 | Checkpoint identity, I/O, and saved-state admission | [revdep-checkpoints.R](https://github.com/jlmelville/revdeprunner/blob/main/R/revdep-checkpoints.R) | Owns checkpoint formats, the workspace lock and saved-state admission. Public coordinators choose when to save. |
 | Current execution environment | [revdep-runtime.R](https://github.com/jlmelville/revdeprunner/blob/main/R/revdep-runtime.R) | Resolves storage roots, R compatibility, platform support, and public time budgets. |
 | Public preparation and comparison presentation | [revdep-results.R](https://github.com/jlmelville/revdeprunner/blob/main/R/revdep-results.R) | Converts private evidence into summaries, cumulative subprocess timings, and problem tables; owns their print methods. |

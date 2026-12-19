@@ -152,6 +152,52 @@ plan <- revdep_plan("~/dev/rnndescent", recursive = TRUE, recursive_packages = "
 result <- revdep_check(revdep_prepare(plan))
 ```
 
+## Inspect storage
+
+Run `revdep_cache_audit()` on idle caches. It measures disk use, compares local versions and checks
+archive contents without modifying files. Large caches can take several minutes.
+
+```r
+audit <- revdep_cache_audit(verbose = TRUE)
+audit
+head(audit$storage)
+subset(audit$archives, temporary_duplicate, select = c(path, duplicate_of))
+```
+
+The temporary estimate excludes files covered by recorded references. Keep both copies when a
+saved preparation needs a pinned archive and the repository index needs its own copy. See
+`?revdep_cache_audit` to include historical workspaces, saved plans or live repository versions.
+
+### Preview temporary file removal
+
+```r
+preview <- revdep_cache_prune(audit)
+preview
+head(preview$files)
+```
+
+Review the temporary `path` and the retained `duplicate_of` in each pair. Both files must still
+match the audited hash. The preview checks current records and reports skipped files. Other
+scripts or unsaved work may still need the temporary paths.
+
+To permanently remove eligible copies, keep the caches idle and run
+`revdep_cache_prune(audit, dry_run = FALSE)` with the same audit. It rechecks the pairs and leaves
+directories in place. Check the returned `files` table for any skips or failures.
+
+### Preview cleanup of a retired source repository
+
+Use `revdep_cache_prune_sources()` only when a completed run no longer needs its private
+crancache. Audit the old cache, retained copies and relevant saved work together. Supply a
+data frame with one `path` to remove and one `duplicate_of` path to keep per source archive.
+Review each match, especially when the audit placed the first copy in the repository being
+retired. See `?revdep_cache_prune_sources` for an example.
+
+The default preview checks every archive and all four indexes. With `dry_run = FALSE`,
+each selected source repository is replaced with an empty, indexed repository. Keep the
+caches idle throughout. Binary repositories and other parts of the cache stay in place.
+
+## Further reading
+
 See [configuration and troubleshooting](https://jlmelville.github.io/revdeprunner/articles/configuration.html)
 for cache locations, repository options, and unavailable dependencies. The
 [function reference](https://jlmelville.github.io/revdeprunner/reference/index.html) covers arguments

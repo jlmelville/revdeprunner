@@ -930,6 +930,10 @@ revdep_plan_cache_roots <- function(cache) {
 }
 
 revdep_plan_default_cache_roots <- function() {
+  unique(c(revdep_crancache_root(), revdep_plan_runner_cache_roots()))
+}
+
+revdep_crancache_root <- function() {
   roots <- character()
   if (requireNamespace("crancache", quietly = TRUE)) {
     candidate <- tryCatch(
@@ -940,15 +944,11 @@ revdep_plan_default_cache_roots <- function() {
       roots <- candidate
     }
   }
-  roots <- c(roots, revdep_plan_runner_cache_roots())
-  unique(roots)
+  roots
 }
 
 revdep_plan_runner_cache_roots <- function() {
-  data_root <- Sys.getenv(
-    "REVDEP_RUNNER_DATA",
-    unset = tools::R_user_dir("revdeprunner", "data")
-  )
+  data_root <- revdep_storage_paths()$data
   if (!nzchar(data_root)) {
     return(character())
   }
@@ -1038,10 +1038,7 @@ revdep_plan_requirements <- function(
       snapshot,
       revdep_compatibility_lane()
     ),
-    Sys.getenv(
-      "REVDEP_RUNNER_DATA",
-      unset = tools::R_user_dir("revdeprunner", "data")
-    ),
+    revdep_storage_paths()$data,
     trust_external
   )
   hit <- match(requirements$package, artifacts$package)

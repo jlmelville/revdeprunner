@@ -334,17 +334,16 @@ validate_stock_cache_repository <- function(contrib_path, expected) {
   invisible(contrib_path)
 }
 
+stock_cache_index_names <- function() {
+  c("PACKAGES", "PACKAGES.gz", "PACKAGES.rds", "PACKAGES.db")
+}
+
 validate_stock_cache_indexes <- function(contrib_path, expected) {
   contrib_path <- normalize_runtime_anchor(
     contrib_path,
     "stock cache repository"
   )
-  required_indexes <- c(
-    "PACKAGES",
-    "PACKAGES.gz",
-    "PACKAGES.rds",
-    "PACKAGES.db"
-  )
+  required_indexes <- stock_cache_index_names()
   if (any(!file.exists(file.path(contrib_path, required_indexes)))) {
     stop("Stock cache repository indexes are incomplete.", call. = FALSE)
   }
@@ -560,31 +559,27 @@ validate_stock_empty_repositories <- function(root) {
     ),
     use.names = FALSE
   )
-  required_indexes <- c(
-    "PACKAGES",
-    "PACKAGES.db",
-    "PACKAGES.gz",
-    "PACKAGES.rds"
-  )
   if (length(contribution_directories) == 0L) {
     stop("Empty stock repository indexes are unavailable.", call. = FALSE)
   }
   for (contrib in contribution_directories) {
-    entries <- sort(
-      list.files(contrib, all.files = TRUE, no.. = TRUE),
-      method = "radix"
-    )
-    if (!identical(entries, sort(required_indexes, method = "radix"))) {
-      stop("Stock repository fallback is not empty.", call. = FALSE)
-    }
-    for (reader in stock_cache_index_readers(contrib)) {
-      if (nrow(reader()) != 0L) {
-        stop("Stock repository fallback is not empty.", call. = FALSE)
-      }
-    }
-    if (nrow(cranlike::package_versions(contrib)) != 0L) {
+    validate_stock_empty_contrib(contrib)
+  }
+  invisible(root)
+}
+
+validate_stock_empty_contrib <- function(contrib) {
+  entries <- list.files(contrib, all.files = TRUE, no.. = TRUE)
+  if (!setequal(entries, stock_cache_index_names())) {
+    stop("Stock repository fallback is not empty.", call. = FALSE)
+  }
+  for (reader in stock_cache_index_readers(contrib)) {
+    if (nrow(reader()) != 0L) {
       stop("Stock repository fallback is not empty.", call. = FALSE)
     }
   }
-  invisible(root)
+  if (nrow(cranlike::package_versions(contrib)) != 0L) {
+    stop("Stock repository fallback is not empty.", call. = FALSE)
+  }
+  invisible(contrib)
 }

@@ -521,7 +521,8 @@ read_tar_description <- function(path, archive_name = path) {
         "tar package DESCRIPTION"
       )
       skip_exact_raw(connection, padded_size - member_size)
-    } else {
+    } else if (type_flag != "2") {
+      # Symlinks have no payload, even when writers record the target's size.
       skip_exact_raw(connection, padded_size)
     }
   }
