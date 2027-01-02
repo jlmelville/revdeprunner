@@ -40,7 +40,7 @@ prepare_source_binary_in_context <- function(
         version
       )
     ) {
-      return(previous)
+      return(list(record = previous))
     }
   }
 
@@ -118,7 +118,7 @@ prepare_source_binary_in_context <- function(
       )
     )
     validate_source_preparation_record(preparation, context)
-    return(preparation)
+    return(list(record = preparation))
   }
   binary_path <- name_source_preparation_binary(
     source_preparation_binary_output(attempt_root),
@@ -195,10 +195,10 @@ prepare_source_binary_in_context <- function(
       )
     )
     validate_source_preparation_record(preparation, context)
-    return(preparation)
+    return(list(record = preparation))
   }
 
-  binary_path <- publish_binary_cache_artifact(
+  pinned <- publish_binary_cache_artifact(
     binary_path,
     binary_artifact,
     path_plan,
@@ -209,7 +209,7 @@ prepare_source_binary_in_context <- function(
     version,
     acquisition,
     binary_artifact,
-    binary_path,
+    pinned,
     attempts,
     source_preparation_result(
       package,
@@ -220,7 +220,35 @@ prepare_source_binary_in_context <- function(
     )
   )
   validate_source_preparation_record(preparation, context)
-  preparation
+
+  # Only this invocation owns these paths. Never save them for later cleanup.
+  list(
+    record = preparation,
+    scratch = list(
+      archives = c(source_path, binary_path),
+      library = verification_library
+    )
+  )
+}
+
+cleanup_preparation_scratch <- function(scratch) {
+  # The installer ran between staging and cleanup. Refuse redirected paths,
+  # including a symlink replacing a parent directory. Only the private
+  # verification library can be removed recursively.
+  paths <- c(scratch$archives, scratch$library)
+  removed <- tryCatch(
+    identical(normalizePath(paths, winslash = "/", mustWork = TRUE), paths) &&
+      unlink(scratch$archives, expand = FALSE) == 0L &&
+      unlink(scratch$library, recursive = TRUE, expand = FALSE) == 0L,
+    error = function(e) FALSE
+  )
+  if (!removed) {
+    message(
+      "Preparation saved, but could not clean up attempt files in ",
+      dirname(scratch$library)
+    )
+  }
+  invisible(NULL)
 }
 
 validate_source_preparation_record <- function(preparation, context) {

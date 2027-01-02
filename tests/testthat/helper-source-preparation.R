@@ -232,7 +232,7 @@ prepare_fixture_source_binary <- function(
     source_acquisition,
     previous,
     timeout_seconds
-  )
+  )$record
 }
 
 acquire_fixture_build_source <- function(fixture) {

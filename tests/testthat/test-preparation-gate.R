@@ -4,7 +4,8 @@
 run_preparation_gate_fixture <- function(
   fixture,
   previous = NULL,
-  timeout_seconds = 60L
+  timeout_seconds = 60L,
+  checkpoint = NULL
 ) {
   do.call(
     revdeprunner:::prepare_dependency_universe,
@@ -13,7 +14,8 @@ run_preparation_gate_fixture <- function(
       list(
         baseline_source = fixture$baseline_source,
         previous = previous,
-        timeout_seconds = timeout_seconds
+        timeout_seconds = timeout_seconds,
+        checkpoint = checkpoint
       )
     )
   )
@@ -58,6 +60,33 @@ set_preparation_ambient_library <- function(path) {
   )
   restore
 }
+
+test_that("a failed checkpoint leaves the fresh attempt intact", {
+  fixture <- make_source_preparation_fixture()
+  on.exit(unlink(fixture$root, recursive = TRUE), add = TRUE)
+  first <- NULL
+  fail_checkpoint <- function(gate) {
+    first <<- gate$source_preparations$BuildPkg
+    stop("checkpoint write failed")
+  }
+
+  expect_error(
+    run_preparation_gate_fixture(fixture, checkpoint = fail_checkpoint),
+    "checkpoint write failed"
+  )
+  expect_identical(first$result$outcome, "prepared")
+  attempt <- file.path(
+    source_preparation_run_root(fixture),
+    dirname(first$attempts[[1L]]$stdout_path)
+  )
+  expect_true(file.exists(file.path(attempt, "source", "BuildPkg_2.0.tar.gz")))
+  expect_true(file.exists(file.path(attempt, basename(first$binary_path))))
+  expect_true(dir.exists(file.path(
+    attempt,
+    "verification-library",
+    "BuildPkg"
+  )))
+})
 
 test_that("runner-supplied baseline prepares targets that import it", {
   fixture <- make_source_preparation_fixture(

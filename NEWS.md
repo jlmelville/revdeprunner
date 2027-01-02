@@ -1,5 +1,8 @@
 # revdeprunner 0.0.0.9000
 
+* After each successful source build and binary verification, `revdep_prepare()`
+  saves the package checkpoint and removes the staged archives and verification
+  library. It keeps the logs, cached archives and files from failed attempts.
 * `revdep_cache_audit()` measures storage, identifies duplicate package archives and older
   versions, and shows references from saved work. It leaves files in place.
 * `revdep_cache_prune()` previews removal of duplicate temporary archives. Explicit removal

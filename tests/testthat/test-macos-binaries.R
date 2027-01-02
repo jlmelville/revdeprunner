@@ -306,7 +306,7 @@ test_that("native macOS cache indexes install the exact prepared tgz", {
     context,
     acquisition,
     timeout_seconds = 60L
-  )
+  )$record
   expect_identical(prepared$result$outcome, "prepared")
   root <- tempfile("native-cache-")
   dir.create(root)

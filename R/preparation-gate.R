@@ -116,7 +116,7 @@ prepare_dependency_universe <- function(
   checkpoint_dirty <- is.null(previous) ||
     !identical(source_acquisitions, previous$source_acquisitions) ||
     !identical(source_preparations, previous$source_preparations)
-  save_progress <- function(changed = TRUE) {
+  save_progress <- function(changed = TRUE, scratch = NULL) {
     revdep_progress(
       verbose,
       "Preparation: %d/%d packages processed; %d/%d ready.",
@@ -139,6 +139,9 @@ prepare_dependency_universe <- function(
         execution_order
       ))
       checkpoint_dirty <<- FALSE
+      if (!is.null(scratch)) {
+        cleanup_preparation_scratch(scratch)
+      }
     }
   }
   build_library <- source_preparation_build_library(path_plan)
@@ -306,7 +309,7 @@ prepare_dependency_universe <- function(
         length(cached)
       )
     }
-    preparation <- prepare_source_binary_in_context(
+    build <- prepare_source_binary_in_context(
       package,
       context,
       source_acquisitions[[package]],
@@ -314,6 +317,7 @@ prepare_dependency_universe <- function(
       timeout_seconds = timeout_seconds,
       verbose = verbose
     )
+    preparation <- build$record
     if (identical(preparation$result$outcome, "prepared")) {
       sha <- preparation$binary_artifact$sha256
       if (is.null(prior)) {
@@ -338,7 +342,7 @@ prepare_dependency_universe <- function(
       !identical(preparation$result, results[[package]])
     source_preparations[[package]] <- preparation
     results[[package]] <- preparation$result
-    save_progress(changed)
+    save_progress(changed, build$scratch)
   }
 
   gate <- revdep_progress_phase(

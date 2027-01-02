@@ -72,6 +72,7 @@ test_that("one source package builds, verifies, publishes, and reuses", {
   attempt_root <- dirname(
     file.path(run_root, preparation$attempts[[2L]]$stdout_path)
   )
+  # This low-level call has not saved a checkpoint yet.
   source_copy <- list.files(
     file.path(attempt_root, "source"),
     full.names = TRUE
@@ -123,6 +124,32 @@ test_that("one source package builds, verifies, publishes, and reuses", {
   )
   reused <- prepare_fixture_source_binary(fixture, previous = preparation)
   expect_identical(reused, preparation)
+})
+
+test_that("cleanup skips an attempt with a redirected source directory", {
+  root <- normalizePath(withr::local_tempdir(), winslash = "/")
+  outside <- file.path(root, "outside")
+  dir.create(outside)
+  writeLines("keep", file.path(outside, "source.tar.gz"))
+  link <- file.path(root, "source")
+  skip_if_not(file.symlink(outside, link))
+  scratch <- list(
+    archives = c(
+      file.path(link, "source.tar.gz"),
+      file.path(root, "binary.tgz")
+    ),
+    library = file.path(root, "verification-library")
+  )
+  file.create(scratch$archives[[2L]])
+  dir.create(scratch$library)
+
+  expect_message(
+    revdeprunner:::cleanup_preparation_scratch(scratch),
+    "Preparation saved, but could not clean up"
+  )
+  expect_identical(readLines(file.path(outside, "source.tar.gz")), "keep")
+  expect_true(file.exists(scratch$archives[[2L]]))
+  expect_true(dir.exists(scratch$library))
 })
 
 test_that("build failures and timeouts retain typed log evidence", {
@@ -424,7 +451,7 @@ test_that("source preparation supports pure-R misses and rejects hits", {
     pure_r_context,
     pure_r_acquisition,
     timeout_seconds = 60L
-  )
+  )$record
   expect_identical(pure_r_preparation$result$outcome, "prepared")
   expect_identical(
     pure_r_preparation$binary_artifact$package,

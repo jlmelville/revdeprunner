@@ -74,6 +74,26 @@ test_that("public preparation checkpoints completed packages before later interr
   expect_false(is.null(saved$gate))
   successes <- saved$gate$source_preparations
   expect_length(successes, 1L)
+
+  # The first package must release its scratch space before the next build.
+  first <- successes[[1L]]
+  run <- file.path(runtime, "runs", saved$context$path_plan$run_id)
+  attempt <- file.path(run, dirname(first$attempts[[1L]]$stdout_path))
+  expect_false(file.exists(file.path(
+    attempt,
+    "source",
+    basename(first$source_acquisition$cache_path)
+  )))
+  expect_false(file.exists(file.path(attempt, basename(first$binary_path))))
+  expect_false(dir.exists(file.path(attempt, "verification-library")))
+  expect_true(file.exists(first$source_acquisition$cache_path))
+  expect_true(file.exists(first$binary_path))
+  expect_true(dir.exists(file.path(run, "build-library", first$package)))
+  for (step in first$attempts) {
+    expect_true(file.exists(file.path(run, step$stdout_path)))
+    expect_true(file.exists(file.path(run, step$stderr_path)))
+  }
+
   unlink(file.path(runtime, "runs"), recursive = TRUE)
   resumed <- revdep_prepare(local$fixture$paths[[1L]], repos = local$bases)
   expect_identical(resumed$summary$state, "ready")
@@ -447,6 +467,11 @@ test_that("preparation failures return actionable problems before checks", {
   expect_match(build$diagnostic_excerpt, "libfixture-dev", fixed = TRUE)
   expect_true(file.exists(build$stdout_path))
   expect_true(file.exists(build$stderr_path))
+  expect_true(file.exists(file.path(
+    dirname(build$stdout_path),
+    "source",
+    "BuildPkg_2.0.tar.gz"
+  )))
   expect_error(
     revdep_check(prepared),
     "Preparation is incomplete",
