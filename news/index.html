@@ -34,7 +34,8 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="0.0.0.9000" id="revdeprunner-0009000">revdeprunner 0.0.0.9000<a class="anchor" aria-label="anchor" href="#revdeprunner-0009000"></a></h2>
-<ul><li><p><code><a href="../reference/revdep_cache_audit.html">revdep_cache_audit()</a></code> measures storage, identifies duplicate package archives and older versions, and shows references from saved work. It leaves files in place.</p></li>
+<ul><li><p>After each successful source build and binary verification, <code><a href="../reference/revdep_prepare.html">revdep_prepare()</a></code> saves the package checkpoint and removes the staged archives and verification library. It keeps the logs, cached archives and files from failed attempts.</p></li>
+<li><p><code><a href="../reference/revdep_cache_audit.html">revdep_cache_audit()</a></code> measures storage, identifies duplicate package archives and older versions, and shows references from saved work. It leaves files in place.</p></li>
 <li><p><code><a href="../reference/revdep_cache_prune.html">revdep_cache_prune()</a></code> previews removal of duplicate temporary archives. Explicit removal with <code>dry_run = FALSE</code> rechecks both copies and saved references before deleting files.</p></li>
 <li><p><code><a href="../reference/revdep_cache_prune_sources.html">revdep_cache_prune_sources()</a></code> previews cleanup of whole private source repositories. It checks each retained copy and replaces the indexes when removal is requested.</p></li>
 <li><p>Archive inspection now accepts tar symlinks whose headers record the size of the target, as found in some <code>Rhtslib</code> binaries.</p></li>

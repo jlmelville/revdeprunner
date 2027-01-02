@@ -2,6 +2,12 @@
 
 ## revdeprunner 0.0.0.9000
 
+- After each successful source build and binary verification,
+  [`revdep_prepare()`](https://jlmelville.github.io/revdeprunner/reference/revdep_prepare.md)
+  saves the package checkpoint and removes the staged archives and
+  verification library. It keeps the logs, cached archives and files
+  from failed attempts.
+
 - [`revdep_cache_audit()`](https://jlmelville.github.io/revdeprunner/reference/revdep_cache_audit.md)
   measures storage, identifies duplicate package archives and older
   versions, and shows references from saved work. It leaves files in
